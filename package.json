@@ -1,0 +1,1 @@
+{"name": "mekuru_pdf-editor", "private": true, "type": "module", "version": "0.1.0", "scripts": {"start": "node server.mjs"}}

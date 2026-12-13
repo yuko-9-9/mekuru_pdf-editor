@@ -1,0 +1,11 @@
+{
+  // mekuru_pdf-editor の公開設定。portfolio・tunagu と同じアカウントの別 Worker として出す
+  // https://mekuru-pdf-editor.nyarumi.workers.dev （Worker の名前に _ は使えないので - にしている）
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mekuru-pdf-editor",
+  "compatibility_date": "2026-12-01",
+  // 組み立ては無し。public の画面ファイル（index.html・app.mjs・styles.css）をそのまま配る
+  "assets": {
+    "directory": "./public"
+  }
+}

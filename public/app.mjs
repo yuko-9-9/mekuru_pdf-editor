@@ -93,14 +93,24 @@ async function render() {
   const doc = byDoc(item.docId);
   const pdfPage = await doc.pdf.getPage(item.num);
   const dpr = window.devicePixelRatio || 1;
-  const vp = pdfPage.getViewport({ scale: S.zoom, rotation: item.rot });
+  const vp = pdfPage.getViewport({ scale: S.zoom, rotation: (pdfPage.rotate + item.rot) % 360 });
+  // 連続で描き直すと同じcanvasに重なるので、前の描画は止める
+  if (render.task) render.task.cancel();
   canvas.width = Math.floor(vp.width * dpr);
   canvas.height = Math.floor(vp.height * dpr);
   canvas.style.width = `${vp.width}px`;
   canvas.style.height = `${vp.height}px`;
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+  const task = (render.task = pdfPage.render({ canvasContext: ctx, viewport: vp }));
+  try {
+    await task.promise;
+  } catch (err) {
+    if (err?.name === 'RenderingCancelledException') return;
+    throw err;
+  } finally {
+    if (render.task === task) render.task = null;
+  }
   overlay.setAttribute('viewBox', `0 0 ${vp.width} ${vp.height}`);
   overlay.style.width = `${vp.width}px`;
   overlay.style.height = `${vp.height}px`;
@@ -116,7 +126,7 @@ async function render() {
 async function renderThumb(li, item) {
   const doc = byDoc(item.docId);
   const pdfPage = await doc.pdf.getPage(item.num);
-  const vp = pdfPage.getViewport({ scale: 0.14, rotation: item.rot });
+  const vp = pdfPage.getViewport({ scale: 0.14, rotation: (pdfPage.rotate + item.rot) % 360 });
   const c = li.querySelector('canvas');
   c.width = Math.floor(vp.width);
   c.height = Math.floor(vp.height);
@@ -188,8 +198,7 @@ async function movePage(i, dir) {
 
 async function rotatePage(i) {
   S.pages[i].rot = (S.pages[i].rot + 90) % 360;
-  if (i === S.cur) await render();
-  else await renderAll();
+  await renderAll();
 }
 
 async function deletePage(i) {
@@ -330,34 +339,86 @@ overlay.addEventListener('dblclick', (evt) => {
   say('注釈を削除（ダブルクリック）');
 });
 
+// 画面上の位置（左上原点・0〜1）を、回転前のPDF座標に変換する
+function pageMapper(box, R) {
+  const { x: bx, y: by, width: w, height: h } = box;
+  return (u, v) => {
+    if (R === 90) return [bx + v * w, by + u * h];
+    if (R === 180) return [bx + (1 - u) * w, by + v * h];
+    if (R === 270) return [bx + (1 - v) * w, by + (1 - u) * h];
+    return [bx + u * w, by + (1 - v) * h];
+  };
+}
+
+// メモの文字はPDF標準フォントだと日本語が出せないので、画像にして貼る
+const noteCache = new Map();
+async function noteImage(out, text) {
+  if (noteCache.has(text)) return noteCache.get(text);
+  const px = 12 * 4; // 12pt を4倍の解像度で描く
+  const font = `${px}px system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  const c = document.createElement('canvas');
+  let ctx = c.getContext('2d');
+  ctx.font = font;
+  const pad = px * 0.25;
+  c.width = Math.ceil(ctx.measureText(text).width + pad * 2);
+  c.height = Math.ceil(px * 1.4);
+  ctx = c.getContext('2d');
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = px * 0.2;
+  ctx.strokeStyle = '#fff';
+  ctx.strokeText(text, pad, c.height / 2);
+  ctx.fillStyle = '#111';
+  ctx.fillText(text, pad, c.height / 2);
+  const png = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+  const img = await out.embedPng(new Uint8Array(await png.arrayBuffer()));
+  const res = { img, w: c.width / 4, h: c.height / 4 };
+  noteCache.set(text, res);
+  return res;
+}
+
 async function buildPdf(indices) {
   const out = await PDFLib.PDFDocument.create();
-  const font = await out.embedFont(PDFLib.StandardFonts.Helvetica);
+  noteCache.clear();
   for (const i of indices) {
     const item = S.pages[i];
     const src = byDoc(item.docId).lib;
     const [copied] = await out.copyPages(src, [item.num - 1]);
     const orig = copied.getRotation().angle;
-    copied.setRotation(PDFLib.degrees((orig + item.rot) % 360));
+    const R = (((orig + item.rot) % 360) + 360) % 360;
+    copied.setRotation(PDFLib.degrees(R));
     out.addPage(copied);
     const page = out.getPage(out.getPageCount() - 1);
-    let { width: W, height: H } = page.getSize();
-    if (((orig + item.rot) % 360 + 360) % 360 % 180 !== 0) [W, H] = [H, W];
+    const box = page.getCropBox();
+    const map = pageMapper(box, R);
+    // 画面上の幅・高さ（回転後）
+    const [DW, DH] = R % 180 ? [box.height, box.width] : [box.width, box.height];
     for (const a of item.anns) {
       const c = PDFLib.rgb(...Object.values(hexRgb(a.color)));
       if (a.type === 'hi') {
+        const [x1, y1] = map(a.x, a.y);
+        const [x2, y2] = map(a.x + a.w, a.y + a.h);
         page.drawRectangle({
-          x: a.x * W, y: (1 - a.y - a.h) * H,
-          width: a.w * W, height: a.h * H, color: c, opacity: 0.4,
+          x: Math.min(x1, x2), y: Math.min(y1, y2),
+          width: Math.abs(x2 - x1), height: Math.abs(y2 - y1), color: c, opacity: 0.4,
         });
       } else if (a.type === 'note') {
-        page.drawCircle({ x: a.x * W, y: (1 - a.y) * H, size: 9, color: c });
-        page.drawText(a.text, { x: a.x * W + 14, y: (1 - a.y) * H - 5, size: 12, font });
+        const [cx, cy] = map(a.x, a.y);
+        page.drawCircle({ x: cx, y: cy, size: 9, color: c, borderColor: PDFLib.rgb(0.2, 0.2, 0.2), borderWidth: 1 });
+        const { img, w, h } = await noteImage(out, a.text);
+        // ラベルの左下（画面上）を基準に、ページの回転を打ち消す向きで置く
+        const [lx, ly] = map(a.x + 12 / DW, a.y + (h / 2) / DH);
+        page.drawImage(img, { x: lx, y: ly, width: w, height: h, rotate: PDFLib.degrees(R) });
       } else if (a.type === 'ink' && a.points.length > 1) {
-        const d = a.points
-          .map((p, k) => `${k ? 'L' : 'M'}${(p[0] * W).toFixed(1)} ${((1 - p[1]) * H).toFixed(1)}`)
-          .join(' ');
-        page.drawSvgPath(d, { borderColor: c, borderWidth: 3 });
+        const pts = a.points.map(([u, v]) => map(u, v));
+        for (let k = 1; k < pts.length; k++) {
+          page.drawLine({
+            start: { x: pts[k - 1][0], y: pts[k - 1][1] },
+            end: { x: pts[k][0], y: pts[k][1] },
+            thickness: 3, color: c, lineCap: PDFLib.LineCapStyle.Round,
+          });
+        }
       }
     }
   }
@@ -366,15 +427,25 @@ async function buildPdf(indices) {
 
 async function exportPdf() {
   if (!S.pages.length) return say('先にPDFを開いてください');
-  const bytes = await buildPdf(S.pages.map((_, i) => i));
-  download(new Blob([bytes], { type: 'application/pdf' }), 'edited.pdf');
+  try {
+    const bytes = await buildPdf(S.pages.map((_, i) => i));
+    download(new Blob([bytes], { type: 'application/pdf' }), 'edited.pdf');
+  } catch (err) {
+    console.error(err);
+    say(`書き出しに失敗しました: ${err.message}`);
+  }
 }
 
 async function extractPdf() {
   const idx = [...S.selected].sort((a, b) => a - b).filter((i) => S.pages[i]);
   if (!idx.length) return say('抽出する頁にチェックを入れてください');
-  const bytes = await buildPdf(idx);
-  download(new Blob([bytes], { type: 'application/pdf' }), 'extract.pdf');
+  try {
+    const bytes = await buildPdf(idx);
+    download(new Blob([bytes], { type: 'application/pdf' }), 'extract.pdf');
+  } catch (err) {
+    console.error(err);
+    say(`抽出に失敗しました: ${err.message}`);
+  }
 }
 
 function saveAnns() {
@@ -436,7 +507,7 @@ $('fitBtn').addEventListener('click', async () => {
   if (!S.pages.length) return;
   const item = curItem();
   const pdfPage = await byDoc(item.docId).pdf.getPage(item.num);
-  const base = pdfPage.getViewport({ scale: 1, rotation: item.rot });
+  const base = pdfPage.getViewport({ scale: 1, rotation: (pdfPage.rotate + item.rot) % 360 });
   const wrap = $('pageWrap').parentElement.clientWidth - 32;
   S.zoom = Math.max(0.4, Math.min(3, wrap / base.width));
   render();

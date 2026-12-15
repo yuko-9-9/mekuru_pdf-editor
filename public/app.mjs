@@ -466,7 +466,8 @@ async function renderAll() {
   });
   markCurrentThumb();
   updateExtractBtn();
-  // ページ構成が変わったら、古い検索結果は使えない
+  // ページ構成が変わったら、古い検索結果は使えない（検索中なら止める）
+  searchRun++;
   $('searchResults').innerHTML = '';
   $('searchInfo').textContent = '';
 }
@@ -510,8 +511,10 @@ function rotateAnn(a, W, H) {
   } else if (a.type === 'image') {
     // 画像は向きを変えず、中心だけ動かす（見た目の大きさはそのまま）
     const [cx, cy] = P([a.x + a.w / 2, a.y + a.h / 2]);
-    const w = (a.w * W) / H, h = (a.h * H) / W;
-    Object.assign(a, { x: cx - w / 2, y: cy - h / 2, w, h });
+    let w = (a.w * W) / H, h = (a.h * H) / W;
+    const k = Math.min(1, 1 / w, 1 / h);
+    w *= k; h *= k;
+    Object.assign(a, { x: Math.max(0, Math.min(1 - w, cx - w / 2)), y: Math.max(0, Math.min(1 - h, cy - h / 2)), w, h });
   } else if (BOX_TYPES.has(a.type)) {
     Object.assign(a, { x: 1 - (a.y + a.h), y: a.x, w: a.h, h: a.w });
   } else {
@@ -587,8 +590,9 @@ async function doSearch() {
   $('searchInfo').textContent = '検索中…';
   const hits = [];
   const ql = q.toLowerCase();
-  for (let i = 0; i < S.pages.length; i++) {
-    const p = S.pages[i];
+  const pages = [...S.pages];
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i];
     const pdfPage = await getPage(p);
     const tc = await pdfPage.getTextContent();
     if (run !== searchRun) return; // 新しい検索が始まったらやめる
@@ -719,7 +723,7 @@ function drawOverlay() {
 
 function drawSelection(g, a, W, H) {
   const bb = g.getBBox();
-  const pad = 4;
+  const pad = BOX_TYPES.has(a.type) ? 0 : 4;
   overlay.append(el('rect', {
     x: bb.x - pad, y: bb.y - pad, width: bb.width + pad * 2, height: bb.height + pad * 2,
     class: 'sel-box', fill: 'none',
@@ -760,6 +764,7 @@ function normBox(a) {
 const findAnn = (id) => curItem()?.anns.find((x) => x.id === id);
 
 let gesture = null;
+let lastTap = { id: null, t: 0 };
 overlay.addEventListener('pointerdown', (evt) => {
   if (!S.pages.length || evt.button > 0) return;
   if (editing) { closeEditor(true); return; }
@@ -783,8 +788,11 @@ overlay.addEventListener('pointerdown', (evt) => {
   const hit = evt.target.closest('[data-id]');
   const hitAnn = hit && findAnn(hit.dataset.id);
   const isText = (x) => x && (x.type === 'text' || x.type === 'note');
-  // ダブルクリック、または文字ツールで既存の文字をクリックしたら、その文字を直す
-  if (isText(hitAnn) && (evt.detail >= 2 || S.tool === 'text' || S.tool === 'note')) {
+  // ダブルクリック（同じ書き込みを短い間に2回）、または文字ツールで既存の文字をクリックしたら、その文字を直す
+  // pointerdown の detail はブラウザーによって 0 なので、自分で間隔を測る
+  const dbl = hitAnn && lastTap.id === hitAnn.id && evt.timeStamp - lastTap.t < 450;
+  lastTap = { id: hitAnn?.id, t: evt.timeStamp };
+  if (isText(hitAnn) && (dbl || S.tool === 'text' || S.tool === 'note')) {
     S.selAnn = hitAnn.id;
     openEditor(hitAnn);
     return;
@@ -843,7 +851,14 @@ overlay.addEventListener('pointermove', (evt) => {
         if (wp / g.ratio > hp) h = Math.sign(h || 1) * (wp / g.ratio) / H;
         else w = Math.sign(w || 1) * (hp * g.ratio) / W;
       }
-      Object.assign(g.a, { x: fx, y: fy, w, h });
+      // 小さくなりすぎず、ページからはみ出さないようにする
+      const minW = 12 / W, minH = 12 / H;
+      if (Math.abs(w) < minW) w = Math.sign(w || 1) * minW;
+      if (Math.abs(h) < minH) h = Math.sign(h || 1) * minH;
+      const maxW = w > 0 ? 1 - fx : fx, maxH = h > 0 ? 1 - fy : fy;
+      let k = Math.min(1, maxW / Math.abs(w), maxH / Math.abs(h));
+      if (!g.ratio) { w = Math.sign(w) * Math.min(Math.abs(w), maxW); h = Math.sign(h) * Math.min(Math.abs(h), maxH); k = 1; }
+      Object.assign(g.a, { x: fx, y: fy, w: w * k, h: h * k });
     } else if (g.handle === 'p1') { g.a.x1 = u; g.a.y1 = v; }
     else { g.a.x2 = u; g.a.y2 = v; }
     g.moved = true;
@@ -1233,8 +1248,10 @@ function insertImage(src, pxW, pxH, widthPt) {
   const cv = Math.max(0.1, Math.min(0.9, ((ar.top + ar.height / 2) - r.top) / r.height));
   const w = wPt / pageWpt, h = hPt / pageHpt;
   commit();
+  // 続けて入れたときに同じ場所に重ならないよう、少しずつずらす
+  const n = curItem().anns.filter((x) => x.type === 'image').length % 5;
   const clamp = (c, size) => Math.max(0, Math.min(1 - size, c - size / 2));
-  const a = { id: `a${uid++}`, type: 'image', src, x: clamp(cu, w), y: clamp(cv, h), w, h };
+  const a = { id: `a${uid++}`, type: 'image', src, x: clamp(cu + (n * 16) / view.W, w), y: clamp(cv + (n * 16) / view.H, h), w, h };
   curItem().anns.push(a);
   setTool('select');
   S.selAnn = a.id;
@@ -1325,6 +1342,7 @@ function clearSignPad() {
   const ctx = signPad.getContext('2d');
   ctx.clearRect(0, 0, signPad.width, signPad.height);
   signDirty = false;
+  signPad.classList.remove('dirty');
   $('signUseBtn').disabled = true;
 }
 function openSignDialog() {
@@ -1360,6 +1378,7 @@ signPad.addEventListener('pointermove', (e) => {
   ctx.stroke();
   signStroke = p;
   signDirty = true;
+  signPad.classList.add('dirty');
   $('signUseBtn').disabled = false;
 });
 signPad.addEventListener('pointerup', () => { signStroke = null; });
@@ -1396,19 +1415,31 @@ $('signUseBtn').addEventListener('click', () => {
 
 /* ---------- コピー・貼り付け ---------- */
 let clip = null;
+// 位置は割合で持っているので、形の違うページに貼るときは pt に直してから合わせる
 function copyAnn() {
   const a = S.selAnn && findAnn(S.selAnn);
   if (!a) return false;
-  clip = structuredClone(a);
+  clip = { a: structuredClone(a), W: view.W / S.zoom, H: view.H / S.zoom, n: 0 };
   return true;
 }
 function pasteAnn() {
   if (!clip || !S.pages.length) return;
   commit();
-  const a = structuredClone(clip);
+  const a = structuredClone(clip.a);
   a.id = `a${uid++}`;
-  moveAnn(a, 12 / view.W, 12 / view.H);
-  clip = structuredClone(a); // 続けて貼るとさらにずらす
+  const W = view.W / S.zoom, H = view.H / S.zoom;
+  if (a.type === 'image') {
+    a.w = (a.w * clip.W) / W;
+    a.h = (a.h * clip.H) / H;
+    const k = Math.min(1, 1 / a.w, 1 / a.h);
+    a.w *= k; a.h *= k;
+  }
+  clip.n = (clip.n % 6) + 1;
+  moveAnn(a, (12 * clip.n) / W, (12 * clip.n) / H);
+  if (BOX_TYPES.has(a.type)) {
+    a.x = Math.max(0, Math.min(1 - a.w, a.x));
+    a.y = Math.max(0, Math.min(1 - a.h, a.y));
+  }
   curItem().anns.push(a);
   setTool('select');
   S.selAnn = a.id;
@@ -1449,6 +1480,9 @@ on('imgInput', 'change', (e) => {
   if (f) insertImageFile(f);
 });
 on('signBtn', 'click', openSignDialog);
+$('stampMenu').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.stopPropagation(); $('stampMenu').removeAttribute('open'); $('stampMenu').querySelector('summary').focus(); }
+});
 // ツールバーは横にスクロールするので、はんこのメニューは画面に固定して出す
 $('stampMenu').addEventListener('toggle', () => {
   if (!$('stampMenu').open) return;
@@ -1544,12 +1578,12 @@ document.querySelectorAll('.toolbar [title], .viewbar [title], .topbar [title]')
 window.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
+  if (document.querySelector('dialog[open]')) return;
   // 書き出し・開くは、入力欄にいても効かせる
-  if (mod && k === 's') { e.preventDefault(); exportPdf(); return; }
+  if (mod && k === 's') { e.preventDefault(); document.activeElement?.blur?.(); exportPdf(); return; }
   if (mod && k === 'o') { e.preventDefault(); $('openInput').click(); return; }
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isComposing) return;
-  if (document.querySelector('dialog[open]')) return;
   if (mod && k === 'c') { if (copyAnn()) e.preventDefault(); return; }
   if (mod && k === 'x') { if (copyAnn()) { e.preventDefault(); deleteSelectedAnn(); } return; }
   if (mod && k === 'v') { if (clip) { e.preventDefault(); pasteAnn(); } return; }

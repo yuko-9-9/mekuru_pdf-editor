@@ -402,3 +402,39 @@ body.file-over .drop-overlay { display: grid; }
 #annOverlay .ann.white rect { stroke: #c4c9ce; stroke-width: 1; stroke-dasharray: 4 3; }
 .toolbar .swatch[aria-pressed="true"] { background: var(--c); background-clip: content-box; box-shadow: inset 0 0 0 3px #fff, 0 0 0 2px var(--ink); }
 .toolbar .swatch.custom { background: conic-gradient(#e5484d, #f5a524, #ffdd33, #30a46c, #0091ff, #8e4ec6, #e5484d); background-clip: content-box; }
+
+/* ---- 2周目の調整 ---- */
+.sign-wrap { position: relative; }
+.sign-ph { position: absolute; left: 0; right: 0; bottom: 56px; text-align: center; color: #b8bec5; font-size: 15px; pointer-events: none; }
+.sign-pad.dirty ~ .sign-ph { display: none; }
+.sign-clear { position: absolute; top: 8px; right: 8px; }
+.dialog-note { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+.help dl { grid-template-columns: 116px 1fr; }
+.help dt { white-space: normal; }
+.menu-list { min-width: 270px; }
+.menu-list button span { white-space: nowrap; }
+.menu[open] > summary[data-tip]::after { display: none; }
+.stamp-list { display: grid; grid-template-columns: 1fr 1fr; }
+.stamp-list hr, .stamp-list form { grid-column: 1 / -1; }
+.stamp-list button small { color: var(--ink-2); }
+.doc-name { min-width: 80px; }
+@media (max-width: 1180px) { .save-state { display: none; } }
+/* ツールバーが横にあふれるときは、端を薄くして続きがあるとわかるようにする */
+.toolbar { padding-right: 32px; }
+.stage::after {
+  content: ""; position: absolute; top: 0; right: 0; width: 32px; height: 61px; z-index: 9; pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), #fff 70%);
+}
+body.empty .stage::after { display: none; }
+@media (min-width: 1360px) { .stage::after { display: none; } }
+@media (max-width: 760px) {
+  .top-actions { margin-left: auto; }
+  .top-center { display: flex !important; margin-left: 0; }
+  .top-center .icon-btn { width: 32px; }
+  /* メニューは下から出す */
+  .menu-list, .stamp-list {
+    position: fixed !important; left: 8px !important; right: 8px !important; top: auto !important; bottom: 8px !important;
+    min-width: 0; max-height: 70vh; overflow: auto; z-index: 70;
+  }
+  .viewbar { position: fixed; }
+}

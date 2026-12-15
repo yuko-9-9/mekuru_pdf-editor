@@ -236,11 +236,14 @@
 <dialog id="signDialog" class="dialog">
   <h2>署名を書く</h2>
   <p class="dialog-sub">枠の中にマウスや指で書いてください。余白は自動で切り取ります。</p>
-  <canvas id="signPad" class="sign-pad"></canvas>
+  <div class="sign-wrap">
+    <canvas id="signPad" class="sign-pad"></canvas>
+    <span class="sign-ph" aria-hidden="true">ここに署名</span>
+    <button id="signClearBtn" type="button" class="link-btn sign-clear">書き直す</button>
+  </div>
   <div class="sign-tools">
     <label class="sign-color">色 <input id="signColor" type="color" value="#1c2024" /></label>
     <label><input id="signSave" type="checkbox" checked /> この署名を保存して次も使う</label>
-    <button id="signClearBtn" type="button" class="link-btn">書き直す</button>
   </div>
   <div id="savedSignsWrap" hidden>
     <p class="dialog-label">保存した署名</p>
@@ -283,9 +286,9 @@
         <dt><kbd>⌘</kbd><kbd>S</kbd></dt><dd>PDFを書き出す</dd>
         <dt><kbd>⌘</kbd><kbd>F</kbd></dt><dd>文字を検索</dd>
       </dl>
-      <p class="dialog-sub">Windows では <kbd>⌘</kbd> の代わりに <kbd>Ctrl</kbd>。作業はこのブラウザーに自動保存され、ファイルはどこにも送信されません。</p>
     </section>
   </div>
+  <p class="dialog-note">Windows では <kbd>⌘</kbd> の代わりに <kbd>Ctrl</kbd>。作業はこのブラウザーに自動保存され、ファイルはどこにも送信されません。</p>
   <div class="dialog-actions"><button id="helpClose" type="button" class="btn primary">閉じる</button></div>
 </dialog>
 

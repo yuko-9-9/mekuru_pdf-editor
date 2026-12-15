@@ -38,9 +38,16 @@
     <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/></symbol>
     <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="7"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5"/><path d="M10 5h9v9"/></symbol>
-    <symbol id="i-white" viewBox="0 0 24 24"><path d="m14.5 4.5 5 5L11 18H6l-2.5-2.5a1.5 1.5 0 0 1 0-2.1z"/><path d="m9 10 5 5"/><path d="M13 20h7"/></symbol>
+    <symbol id="i-white" viewBox="0 0 24 24"><path d="M4 8h9M4 12h6M4 16h9" stroke-opacity=".45"/><rect x="8" y="6.5" width="12" height="11" rx="1.5" fill="#fff" stroke-dasharray="2.6 2"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3.5 3.5L15 14l5 5"/></symbol>
+    <symbol id="i-sign" viewBox="0 0 24 24"><path d="M3 17c2.5 0 3.5-9 6-9s-1 9 2 9 3-5 5-5 1 4 3 4"/><path d="M3 21h18"/></symbol>
+    <symbol id="i-stamp" viewBox="0 0 24 24"><path d="M9.5 12.5 9 8.5a3 3 0 1 1 6 0l-.5 4"/><rect x="4" y="12.5" width="16" height="4" rx="1.5"/><path d="M6 20h12"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-page-plus" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></symbol>
+    <symbol id="i-fit-page" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="1.5"/><path d="M3 8V4h3M21 8V4h-3M3 16v4h3M21 16v4h-3"/></symbol>
+    <symbol id="i-sweep" viewBox="0 0 24 24"><path d="M4 18c3-1 5-4 6-7"/><path d="M14 4l6 6-7 7-6-6z"/><path d="M4 21h9"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5l.8-12"/><path d="M10 11v6M14 11v6"/></symbol>
-    <symbol id="i-eraser-page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v4"/><path d="M6 3a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5"/><path d="m15 15 5 5M20 15l-5 5"/></symbol>
     <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
@@ -78,23 +85,29 @@
   </label>
 
   <div class="top-actions">
+    <button id="helpBtn" type="button" class="icon-btn" title="使い方とショートカット（?）" aria-label="使い方とショートカット"><svg><use href="#i-help"/></svg></button>
     <button id="openBtn" type="button" class="btn"><svg><use href="#i-open"/></svg><span>開く</span></button>
     <button id="mergeBtn" type="button" class="btn needs-doc"><svg><use href="#i-merge"/></svg><span>結合</span></button>
     <details class="menu needs-doc">
       <summary class="icon-btn" title="その他" aria-label="その他"><svg><use href="#i-more"/></svg></summary>
       <div class="menu-list" role="menu">
-        <button id="extractBtn" type="button" role="menuitem"><svg><use href="#i-extract"/></svg><span>選択を抽出</span></button>
+        <button id="blankPageBtn" type="button" role="menuitem"><svg><use href="#i-page-plus"/></svg><span>白紙のページを追加</span></button>
+        <button id="dupPageBtn" type="button" role="menuitem"><svg><use href="#i-copy"/></svg><span>このページを複製</span></button>
+        <button id="extractBtn" type="button" role="menuitem"><svg><use href="#i-extract"/></svg><span>チェックしたページを抽出</span><small>左の一覧でチェック</small></button>
+        <hr />
+        <button id="clearAnnBtn" type="button" role="menuitem"><svg><use href="#i-sweep"/></svg><span>このページの書き込みを全部消す</span></button>
         <button id="saveAnnBtn" type="button" role="menuitem"><svg><use href="#i-save"/></svg><span>書き込みを保存（JSON）</span></button>
         <button id="loadAnnBtn" type="button" role="menuitem"><svg><use href="#i-load"/></svg><span>書き込みを読み込む</span></button>
         <hr />
-        <button id="closeBtn" type="button" role="menuitem" class="danger"><svg><use href="#i-close"/></svg><span>閉じる（保存した内容も消す）</span></button>
+        <button id="closeBtn" type="button" role="menuitem" class="danger"><svg><use href="#i-close"/></svg><span>閉じる</span><small>自動保存した内容も消えます</small></button>
       </div>
     </details>
-    <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-download"/></svg><span>PDFを書き出す</span></button>
+    <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-download"/></svg><span class="long">PDFを書き出す</span><span class="short">書き出す</span></button>
   </div>
   <input id="openInput" type="file" accept="application/pdf,.pdf" hidden />
   <input id="mergeInput" type="file" accept="application/pdf,.pdf" hidden />
   <input id="annInput" type="file" accept="application/json,.json" hidden />
+  <input id="imgInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
 </header>
 
 <div class="workspace">
@@ -104,6 +117,11 @@
       <span class="pages-hint">ドラッグで並べ替え</span>
     </div>
     <ol id="thumbList"></ol>
+    <div class="sel-bar" id="selBar" hidden>
+      <span id="selCount"></span>
+      <button id="selExtractBtn" type="button" class="btn small primary"><svg><use href="#i-extract"/></svg><span>抽出</span></button>
+      <button id="selClearBtn" type="button" class="link-btn">解除</button>
+    </div>
   </aside>
 
   <main class="stage">
@@ -122,6 +140,26 @@
         <button type="button" data-tool="ellipse"><svg><use href="#i-ellipse"/></svg></button>
         <button type="button" data-tool="arrow"><svg><use href="#i-arrow"/></svg></button>
         <button type="button" data-tool="white"><svg><use href="#i-white"/></svg></button>
+      </div>
+      <div class="tool-group">
+        <button id="imageBtn" type="button" class="insert" title="画像を入れる"><svg><use href="#i-image"/></svg><span class="cap">画像</span></button>
+        <button id="signBtn" type="button" class="insert" title="手書きの署名を入れる"><svg><use href="#i-sign"/></svg><span class="cap">署名</span></button>
+        <details class="menu" id="stampMenu">
+          <summary class="insert" title="はんこを押す"><svg><use href="#i-stamp"/></svg><span class="cap">はんこ</span></summary>
+          <div class="menu-list stamp-list">
+            <button type="button" data-stamp="承認" data-date><span class="stamp-prev">承認</span><small>日付入り</small></button>
+            <button type="button" data-stamp="確認済" data-date><span class="stamp-prev">確認済</span><small>日付入り</small></button>
+            <button type="button" data-stamp="受領" data-date><span class="stamp-prev">受領</span><small>日付入り</small></button>
+            <button type="button" data-stamp="済"><span class="stamp-prev">済</span></button>
+            <button type="button" data-stamp="至急"><span class="stamp-prev">至急</span></button>
+            <hr />
+            <form id="stampCustomForm" class="stamp-custom">
+              <input id="stampCustom" type="text" maxlength="12" placeholder="好きな文字（例：山田）" aria-label="はんこの文字" />
+              <label><input id="stampCustomDate" type="checkbox" /> 日付</label>
+              <button type="submit" class="btn small primary">押す</button>
+            </form>
+          </div>
+        </details>
       </div>
       <div class="tool-group props">
         <div class="swatches" role="group" aria-label="色">
@@ -148,11 +186,17 @@
         </select>
       </div>
       <div class="tool-group">
-        <button id="deleteAnnBtn" type="button" title="選んだ書き込みを削除（Delete）" aria-label="選んだ書き込みを削除"><svg><use href="#i-trash"/></svg></button>
-        <button id="clearAnnBtn" type="button" title="このページの書き込みを全部消す" aria-label="このページの書き込みを全部消す"><svg><use href="#i-eraser-page"/></svg></button>
+        <button id="deleteAnnBtn" type="button" title="選んだ書き込みを削除（Delete）" aria-label="選んだ書き込みを削除"><svg><use href="#i-trash"/></svg><span class="cap">削除</span></button>
       </div>
     </div>
 
+    <div class="hint" id="hint" hidden>
+      <span><kbd>T</kbd> 文字</span>
+      <span><kbd>V</kbd> 選んでドラッグで移動</span>
+      <span>ダブルクリックで文字を直す</span>
+      <span><kbd>?</kbd> ショートカット一覧</span>
+      <button id="hintClose" type="button" class="icon-btn small" aria-label="ヒントを閉じる"><svg><use href="#i-close"/></svg></button>
+    </div>
     <div class="canvas-area">
       <div id="dropHint" class="empty-state">
         <svg class="empty-logo"><use href="#i-logo"/></svg>
@@ -181,12 +225,69 @@
       <button id="zoomOutBtn" type="button" class="icon-btn" title="縮小（⌘−）" aria-label="縮小"><svg><use href="#i-minus"/></svg></button>
       <span id="zoomLabel">100%</span>
       <button id="zoomInBtn" type="button" class="icon-btn" title="拡大（⌘＋）" aria-label="拡大"><svg><use href="#i-plus"/></svg></button>
-      <button id="fitBtn" type="button" class="icon-btn" title="幅に合わせる（⌘0）" aria-label="幅に合わせる"><svg><use href="#i-fit"/></svg></button>
+      <button id="fitBtn" type="button" class="icon-btn" title="幅に合わせる" aria-label="幅に合わせる"><svg><use href="#i-fit"/></svg></button>
+      <button id="fitPageBtn" type="button" class="icon-btn" title="ページ全体を表示（⌘0）" aria-label="ページ全体を表示"><svg><use href="#i-fit-page"/></svg></button>
       <span class="sep"></span>
       <button id="rotateBtn" type="button" class="icon-btn" title="このページを回転" aria-label="このページを回転"><svg><use href="#i-rotate"/></svg></button>
     </div>
   </main>
 </div>
+
+<dialog id="signDialog" class="dialog">
+  <h2>署名を書く</h2>
+  <p class="dialog-sub">枠の中にマウスや指で書いてください。余白は自動で切り取ります。</p>
+  <canvas id="signPad" class="sign-pad"></canvas>
+  <div class="sign-tools">
+    <label class="sign-color">色 <input id="signColor" type="color" value="#1c2024" /></label>
+    <label><input id="signSave" type="checkbox" checked /> この署名を保存して次も使う</label>
+    <button id="signClearBtn" type="button" class="link-btn">書き直す</button>
+  </div>
+  <div id="savedSignsWrap" hidden>
+    <p class="dialog-label">保存した署名</p>
+    <div id="savedSigns" class="saved-signs"></div>
+  </div>
+  <div class="dialog-actions">
+    <button id="signCancelBtn" type="button" class="btn">キャンセル</button>
+    <button id="signUseBtn" type="button" class="btn primary" disabled>ページに入れる</button>
+  </div>
+</dialog>
+
+<dialog id="helpDialog" class="dialog help">
+  <h2>使い方とショートカット</h2>
+  <div class="help-grid">
+    <section>
+      <h3>書き込み</h3>
+      <dl>
+        <dt><kbd>V</kbd></dt><dd>選択・移動（角をドラッグで大きさ変更）</dd>
+        <dt><kbd>T</kbd></dt><dd>文字（クリックして入力、<kbd>Enter</kbd>で確定、<kbd>Shift</kbd>+<kbd>Enter</kbd>で改行）</dd>
+        <dt><kbd>N</kbd></dt><dd>付箋メモ</dd>
+        <dt><kbd>P</kbd> / <kbd>H</kbd></dt><dd>ペン / マーカー</dd>
+        <dt><kbd>R</kbd> <kbd>O</kbd> <kbd>A</kbd></dt><dd>四角 / 丸 / 矢印</dd>
+        <dt><kbd>W</kbd></dt><dd>白で隠す（見た目だけ。元の文字データは残ります）</dd>
+        <dt>ダブルクリック</dt><dd>文字・メモを直す</dd>
+      </dl>
+    </section>
+    <section>
+      <h3>編集</h3>
+      <dl>
+        <dt><kbd>⌘</kbd><kbd>Z</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Z</kbd></dt><dd>元に戻す / やり直し</dd>
+        <dt><kbd>⌘</kbd><kbd>C</kbd> <kbd>⌘</kbd><kbd>V</kbd></dt><dd>コピー / 貼り付け</dd>
+        <dt><kbd>⌘</kbd><kbd>D</kbd></dt><dd>複製</dd>
+        <dt><kbd>Delete</kbd></dt><dd>選んだ書き込みを削除</dd>
+        <dt>矢印キー</dt><dd>選んだ書き込みを少し動かす（<kbd>Shift</kbd>で大きく）</dd>
+      </dl>
+      <h3>表示・ファイル</h3>
+      <dl>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>前 / 次のページ</dd>
+        <dt><kbd>⌘</kbd><kbd>+</kbd> <kbd>⌘</kbd><kbd>−</kbd> <kbd>⌘</kbd><kbd>0</kbd></dt><dd>拡大 / 縮小 / ページ全体</dd>
+        <dt><kbd>⌘</kbd><kbd>S</kbd></dt><dd>PDFを書き出す</dd>
+        <dt><kbd>⌘</kbd><kbd>F</kbd></dt><dd>文字を検索</dd>
+      </dl>
+      <p class="dialog-sub">Windows では <kbd>⌘</kbd> の代わりに <kbd>Ctrl</kbd>。作業はこのブラウザーに自動保存され、ファイルはどこにも送信されません。</p>
+    </section>
+  </div>
+  <div class="dialog-actions"><button id="helpClose" type="button" class="btn primary">閉じる</button></div>
+</dialog>
 
 <div class="drop-overlay" aria-hidden="true"><div><svg><use href="#i-open"/></svg><p>ドロップして開く（開いているときは末尾に結合）</p></div></div>
 <p id="notice" role="status" aria-live="polite"></p>

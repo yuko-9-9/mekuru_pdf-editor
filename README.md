@@ -5,7 +5,7 @@
 ## 使い方
 
 ```sh
-cd dev/practice/mekuru_pdf-editor
+cd mekuru_pdf-editor
 npm start
 ```
 

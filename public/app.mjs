@@ -626,9 +626,16 @@ const TOOLS = {
   ellipse: { key: 'o', label: '丸' },
   arrow: { key: 'a', label: '矢印' },
   white: { key: 'w', label: '白で隠す（下の文字データは残ります）', short: '白で隠す' },
+  retext: { key: 'e', label: 'PDFの文字を書き換える（行をクリック）', short: '文字を直す' },
 };
 const LINE_H = 1.3;
 const TEXT_FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
+const FONTS = {
+  sans: TEXT_FONT,
+  serif: '"Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "Times New Roman", serif',
+  mono: 'ui-monospace, Menlo, Consolas, "Noto Sans Mono", monospace',
+};
+const fontOf = (a) => FONTS[a.font] || TEXT_FONT;
 
 const NS = 'http://www.w3.org/2000/svg';
 function el(name, attrs = {}) {
@@ -647,7 +654,7 @@ function arrowHead(x1, y1, x2, y2, len) {
 
 function textNode(a, x, y, z, withHalo) {
   const size = a.size || 12;
-  const t = el('text', { x, y, 'font-size': size * z, fill: a.type === 'note' ? '#111' : a.color, 'font-family': TEXT_FONT });
+  const t = el('text', { x, y, 'font-size': size * z, fill: a.type === 'note' ? '#111' : a.color, 'font-family': fontOf(a) });
   a.text.split('\n').forEach((line, i) => {
     const ts = el('tspan', { x, y: y + (i + 0.5) * LINE_H * size * z, 'dominant-baseline': 'central' });
     ts.textContent = line || ' ';
@@ -811,6 +818,10 @@ overlay.addEventListener('pointerdown', (evt) => {
     openEditor({ type: S.tool, x: u, y: v });
     return;
   }
+  if (S.tool === 'retext') {
+    retextAt(u, v);
+    return;
+  }
   const z = S.zoom;
   if (BOX_TYPES.has(S.tool)) {
     const a = { type: S.tool, x: u, y: v, w: 0, h: 0, color: S.color, width: S.width };
@@ -954,6 +965,7 @@ function placeEditor() {
   const size = (a.size || 12) * z;
   editor.style.fontSize = `${size}px`;
   editor.style.lineHeight = String(LINE_H);
+  editor.style.fontFamily = fontOf(a);
   editor.style.color = a.type === 'note' ? '#111' : a.color;
   editor.style.left = `${a.x * view.W + (a.type === 'note' ? 14 * z : 0)}px`;
   editor.style.top = `${a.y * view.H - (a.type === 'note' ? size * LINE_H * 0.5 : 0)}px`;
@@ -967,13 +979,13 @@ function autosize() {
 }
 function closeEditor(save) {
   if (!editing) return;
-  const { ann, isNew } = editing;
+  const { ann, isNew, committed } = editing;
   editing = null;
   editor.hidden = true;
   const text = editor.value.replace(/\s+$/, '');
   if (save && text !== ann.text) {
     const item = curItem();
-    commit();
+    if (!committed) commit();
     if (!text) item.anns = item.anns.filter((x) => x !== ann);
     else {
       ann.text = text;
@@ -997,6 +1009,101 @@ editor.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); closeEditor(true); exportPdf(); }
 });
 editor.addEventListener('blur', () => closeEditor(true));
+
+/* ---------- PDFにもともとある文字を書き換える ---------- */
+// クリックした行を白で隠し、同じ位置・大きさの文字を置いて、その場で書き換えられるようにする
+const lineCache = new Map(); // `${key}:${rot}` -> 行の一覧（画面上の割合）
+async function textLines(item) {
+  const ck = `${item.key}:${item.rot}`;
+  if (lineCache.has(ck)) return lineCache.get(ck);
+  const pdfPage = await getPage(item);
+  const vp = pdfPage.getViewport({ scale: 1, rotation: pageRot(pdfPage, item) });
+  const tc = await pdfPage.getTextContent();
+  const runs = [];
+  for (const it of tc.items) {
+    if (!it.str || !it.str.trim()) continue;
+    // 画面上（回転を反映した座標）で横書きになっている文字だけを対象にする
+    const [a, b, c, d, e, f] = pdfjs.Util.transform(vp.transform, it.transform);
+    if (!(a > 0) || Math.abs(b) > 0.02 * a || Math.abs(c) > 0.02 * a) continue;
+    const size = Math.abs(d) || it.height;
+    if (!size) continue;
+    const x1 = e, x2 = e + it.width;
+    const y1 = f - size * 0.88, y2 = f + size * 0.22;
+    const style = tc.styles[it.fontName] || {};
+    const fam = `${style.fontFamily || ''} ${it.fontName || ''}`.toLowerCase();
+    const font = /mono|courier/.test(fam) ? 'mono' : /serif|mincho|times|roman|明朝/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans';
+    runs.push({ x1, y1, x2, y2, str: it.str, size, font });
+  }
+  // 同じ高さに並んでいて間が近い断片は、1行にまとめる
+  runs.sort((p, q) => (Math.abs(p.y1 - q.y1) > p.size * 0.3 ? p.y1 - q.y1 : p.x1 - q.x1));
+  const lines = [];
+  for (const r of runs) {
+    const last = lines[lines.length - 1];
+    if (last && Math.abs(last.y1 - r.y1) < r.size * 0.3 && r.x1 - last.x2 < r.size * 1.2 && r.x1 >= last.x1) {
+      const gap = r.x1 - last.x2 > r.size * 0.25 && !/\s$/.test(last.str) ? ' ' : '';
+      last.str += gap + r.str;
+      last.x2 = Math.max(last.x2, r.x2);
+      last.y1 = Math.min(last.y1, r.y1);
+      last.y2 = Math.max(last.y2, r.y2);
+      last.size = Math.max(last.size, r.size);
+    } else lines.push({ ...r });
+  }
+  const W = vp.width, H = vp.height;
+  const res = lines.map((l) => ({
+    u: l.x1 / W, v: l.y1 / H, w: (l.x2 - l.x1) / W, h: (l.y2 - l.y1) / H,
+    str: l.str, size: Math.round(l.size * 10) / 10, font: l.font, W, H,
+  }));
+  lineCache.set(ck, res);
+  return res;
+}
+
+function lineAt(lines, u, v) {
+  const pad = 0.004;
+  return lines.find((l) => u >= l.u - pad && u <= l.u + l.w + pad && v >= l.v - pad && v <= l.v + l.h + pad);
+}
+
+async function retextAt(u, v) {
+  const item = curItem();
+  const lines = await textLines(item);
+  const line = lineAt(lines, u, v);
+  if (!line) {
+    say(lines.length ? '書き換えたい文字の行をクリックしてください' : 'このページには書き換えられる横書きの文字が見つかりません（画像の文字や、横向きに表示している文字は直せません）');
+    return;
+  }
+  commit();
+  const padU = 1.5 / line.W, padV = 1 / line.H;
+  item.anns.push({ id: `a${uid++}`, type: 'white', x: line.u - padU, y: line.v - padV, w: line.w + padU * 2, h: line.h + padV * 2, color: '#ffffff' });
+  // 文字の行の真ん中と、置く文字の1行目の真ん中をそろえる
+  const centerV = line.v + line.h / 2;
+  const text = {
+    id: `a${uid++}`, type: 'text', text: line.str, color: '#000000', size: line.size, font: line.font,
+    x: line.u, y: centerV - (0.5 * LINE_H * line.size) / line.H,
+  };
+  item.anns.push(text);
+  S.selAnn = text.id;
+  refreshThumbBadge();
+  scheduleSave();
+  openEditor(text);
+  if (editing) {
+    editing.committed = true;
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  }
+}
+
+// 文字を直すツールのときは、カーソルの下の行を枠で示す
+overlay.addEventListener('pointermove', async (evt) => {
+  if (S.tool !== 'retext' || gesture || editing || !S.pages.length) return;
+  const item = curItem();
+  const lines = lineCache.get(`${item.key}:${item.rot}`) || (await textLines(item));
+  const { u, v } = svgPoint(evt);
+  const l = lineAt(lines, u, v);
+  overlay.querySelector('.retext-hover')?.remove();
+  if (!l) return;
+  overlay.append(el('rect', {
+    class: 'retext-hover', x: l.u * view.W - 2, y: l.v * view.H - 2, width: l.w * view.W + 4, height: l.h * view.H + 4, rx: 3,
+  }));
+});
+overlay.addEventListener('pointerleave', () => overlay.querySelector('.retext-hover')?.remove());
 
 /* ---------- ツールと設定 ---------- */
 function setTool(name) {
@@ -1051,12 +1158,12 @@ function pageMapper(box, R) {
 
 // 文字はPDF標準フォントだと日本語が出せないので、高解像度の画像にして貼る
 const textCache = new Map();
-async function textImage(out, text, sizePt, color, halo) {
-  const key = JSON.stringify([text, sizePt, color, halo]);
+async function textImage(out, text, sizePt, color, halo, family = TEXT_FONT) {
+  const key = JSON.stringify([text, sizePt, color, halo, family]);
   if (textCache.has(key)) return textCache.get(key);
   const k = 4; // 4倍の解像度で描く
   const px = sizePt * k;
-  const font = `${px}px ${TEXT_FONT}`;
+  const font = `${px}px ${family}`;
   const lines = text.split('\n');
   const c = document.createElement('canvas');
   let ctx = c.getContext('2d');
@@ -1155,7 +1262,7 @@ async function buildPdf(indices) {
         const t = await textImage(out, a.text, 12, '#111111', true);
         placeImage(t.img, a.x + (14 - t.pad) / DW, a.y - (0.5 * LINE_H * 12) / DH, t.w, t.h);
       } else if (a.type === 'text') {
-        const t = await textImage(out, a.text, a.size || 16, hex, false);
+        const t = await textImage(out, a.text, a.size || 16, hex, false, fontOf(a));
         placeImage(t.img, a.x, a.y, t.w, t.h);
       }
     }

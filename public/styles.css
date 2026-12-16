@@ -438,3 +438,7 @@ body.empty .stage::after { display: none; }
   }
   .viewbar { position: fixed; }
 }
+
+/* PDFの文字を直すツール */
+#annOverlay[data-tool="retext"] { cursor: text; }
+#annOverlay .retext-hover { fill: rgba(15, 118, 110, .08); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }

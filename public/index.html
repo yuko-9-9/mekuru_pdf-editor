@@ -39,6 +39,7 @@
     <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="7"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5"/><path d="M10 5h9v9"/></symbol>
     <symbol id="i-white" viewBox="0 0 24 24"><path d="M4 8h9M4 12h6M4 16h9" stroke-opacity=".45"/><rect x="8" y="6.5" width="12" height="11" rx="1.5" fill="#fff" stroke-dasharray="2.6 2"/></symbol>
+    <symbol id="i-retext" viewBox="0 0 24 24"><path d="M3 6h9M3 10h6M3 14h4" stroke-opacity=".45"/><path d="M16.5 4.5a2 2 0 0 1 2.8 2.8L11 15.6l-3.6.8.8-3.6z"/><path d="M4 20h16"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3.5 3.5L15 14l5 5"/></symbol>
     <symbol id="i-sign" viewBox="0 0 24 24"><path d="M3 17c2.5 0 3.5-9 6-9s-1 9 2 9 3-5 5-5 1 4 3 4"/><path d="M3 21h18"/></symbol>
     <symbol id="i-stamp" viewBox="0 0 24 24"><path d="M9.5 12.5 9 8.5a3 3 0 1 1 6 0l-.5 4"/><rect x="4" y="12.5" width="16" height="4" rx="1.5"/><path d="M6 20h12"/></symbol>
@@ -131,6 +132,7 @@
       </div>
       <div class="tool-group">
         <button type="button" data-tool="text"><svg><use href="#i-text"/></svg></button>
+        <button type="button" data-tool="retext"><svg><use href="#i-retext"/></svg></button>
         <button type="button" data-tool="note"><svg><use href="#i-note"/></svg></button>
         <button type="button" data-tool="pen"><svg><use href="#i-pen"/></svg></button>
         <button type="button" data-tool="hi"><svg><use href="#i-marker"/></svg></button>
@@ -263,6 +265,7 @@
       <dl>
         <dt><kbd>V</kbd></dt><dd>選択・移動（角をドラッグで大きさ変更）</dd>
         <dt><kbd>T</kbd></dt><dd>文字（クリックして入力、<kbd>Enter</kbd>で確定、<kbd>Shift</kbd>+<kbd>Enter</kbd>で改行）</dd>
+        <dt><kbd>E</kbd></dt><dd>PDFの文字を書き換える（行をクリックすると、その行を白で隠して同じ位置で書き直せる）</dd>
         <dt><kbd>N</kbd></dt><dd>付箋メモ</dd>
         <dt><kbd>P</kbd> / <kbd>H</kbd></dt><dd>ペン / マーカー</dd>
         <dt><kbd>R</kbd> <kbd>O</kbd> <kbd>A</kbd></dt><dd>四角 / 丸 / 矢印</dd>

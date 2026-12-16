@@ -268,6 +268,17 @@
       </select>
       <button id="aiRunBtn" type="button" class="btn primary"><svg><use href="#i-sparkle"/></svg><span>添削する</span></button>
     </div>
+    <details id="aiManual" class="ai-manual">
+      <summary>APIキーなしで使う（claude.ai にコピペ）</summary>
+      <ol>
+        <li><button id="aiCopyBtn" type="button" class="btn small"><svg><use href="#i-copy"/></svg><span>頼む文をコピー</span></button></li>
+        <li><a class="btn small" href="https://claude.ai/new" target="_blank" rel="noopener">claude.ai を開いて貼る</a></li>
+        <li>返ってきた答えをここに貼る
+          <textarea id="aiPaste" rows="3" placeholder="Claude の返事をそのまま貼り付け"></textarea>
+          <button id="aiApplyBtn" type="button" class="btn small primary">反映する</button>
+        </li>
+      </ol>
+    </details>
     <p id="aiStatus" class="ai-status" aria-live="polite"></p>
     <h3>版の履歴</h3>
     <p id="aiEmpty" class="ai-empty">添削すると、ここに版の履歴と変更点が並びます。</p>
@@ -277,7 +288,7 @@
     <div id="aiBulk" class="ai-bulk" hidden>
       <button id="aiAcceptAll" type="button" class="btn small">すべてOK（印を消す）</button>
     </div>
-    <p class="ai-note">添削するときだけ、選んだ範囲の文字が Anthropic の Claude に送られます。</p>
+    <p class="ai-note">「添削する」を押したときだけ、選んだ範囲の文字が Anthropic の Claude に送られます。コピペで使うときは、何も送られません。</p>
   </div>
 </aside>
 

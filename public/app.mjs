@@ -1,4 +1,5 @@
 import * as pdfjs from 'pdfjs-dist';
+import { chatPrompt } from './prompt.mjs';
 
 pdfjs.GlobalWorkerOptions.workerSrc =
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.2.67/build/pdf.worker.mjs';
@@ -2271,17 +2272,79 @@ async function restoreVersion(id, n) {
   say(n ? `第${n}版に切り替えました` : '原文に戻しました（版の履歴は残っています）');
 }
 
-async function runAi() {
-  if (!S.pages.length) return;
+// 添削する範囲（ブロック編集になっていなければ、先に変える）
+async function prepareAi() {
+  if (!S.pages.length) return null;
   if (flowEd) await closeFlowEditor(true);
   if (!flowOf(curItem())) await convertToFlow([S.cur]);
   const f = flowOf(curItem());
-  if (!f) return;
+  if (!f) return null;
   const scope = $('aiScope').value;
   const onPage = new Set((flowLayout(f)[curItem().part] || []).map((fr) => fr.b.id));
   const targets = f.blocks.filter((b) => b.type === 'text' && b.text.trim() && (scope === 'all' || onPage.has(b.id)));
-  if (!targets.length) return say('添削できる文字のブロックがありません');
+  if (!targets.length) { say('添削できる文字のブロックがありません'); return null; }
   const mode = document.querySelector('input[name="aiMode"]:checked')?.value || 'proofread';
+  return { f, targets, mode, note: $('aiNote').value.trim() };
+}
+
+// APIキーなしで使う：頼む文をコピーして claude.ai に貼り、返事を貼り戻す
+let manualJob = null;
+async function copyAiPrompt() {
+  const job = await prepareAi();
+  if (!job) return;
+  const text = chatPrompt(job.mode, job.note, job.targets.map((b) => ({ id: b.id, text: b.text })));
+  manualJob = { flowId: job.f.id, mode: job.mode, ids: job.targets.map((b) => b.id) };
+  try {
+    await navigator.clipboard.writeText(text);
+    $('aiStatus').textContent = 'コピーしました。claude.ai のチャットに貼って送り、返ってきた答えを下に貼り付けてください';
+  } catch {
+    // クリップボードが使えないときは、選んだ状態で見せる
+    $('aiPaste').value = text;
+    $('aiPaste').select();
+    $('aiStatus').textContent = '自動でコピーできなかったので、下の文を ⌘C / Ctrl+C でコピーして claude.ai に貼ってください（このあと返事に入れ替えます）';
+  }
+  $('aiStatus').className = 'ai-status';
+  $('aiManual').open = true;
+}
+function parseAiReply(text) {
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  let body = fence ? fence[1] : text;
+  const a = body.indexOf('{'), z = body.lastIndexOf('}');
+  if (a < 0 || z < a) throw new Error('返事の中に結果（{ から始まる部分）が見つかりません');
+  body = body.slice(a, z + 1);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error('返事の形が崩れているようです。Claude に「JSONだけで返して」と頼み直してください');
+  }
+}
+async function applyAiPaste() {
+  const raw = $('aiPaste').value.trim();
+  if (!raw) return say('Claude の返事を貼り付けてください');
+  try {
+    const data = parseAiReply(raw);
+    const f = (manualJob && S.flows[manualJob.flowId]) || flowOf(curItem());
+    if (!f) throw new Error('先に「コピー」を押してから、返事を貼り付けてください');
+    const ids = new Set(manualJob?.ids || f.blocks.map((b) => b.id));
+    const targets = f.blocks.filter((b) => ids.has(b.id));
+    const mode = manualJob?.mode || document.querySelector('input[name="aiMode"]:checked')?.value || 'proofread';
+    if (mode !== 'structure') data.order = [];
+    // 違う文書の返事を貼ったときに、関係ない所を直さないようにする
+    data.edits = (data.edits || []).filter((e) => ids.has(e.id));
+    applyAiResult(f, mode, data, targets);
+    $('aiPaste').value = '';
+    $('aiStatus').textContent = '';
+    manualJob = null;
+  } catch (err) {
+    $('aiStatus').textContent = err.message;
+    $('aiStatus').className = 'ai-status error';
+  }
+}
+
+async function runAi() {
+  const job = await prepareAi();
+  if (!job) return;
+  const { f, targets, mode } = job;
   const btn = $('aiRunBtn');
   btn.disabled = true;
   $('aiStatus').textContent = 'Claude が読んでいます…（長い文章だと1分ほどかかります）';
@@ -2300,6 +2363,12 @@ async function runAi() {
       const p = window.prompt('添削の合言葉を入れてください（公開先で設定したもの）');
       if (p) { localStorage.setItem('mekuru.aiPass', p); $('aiStatus').textContent = 'もう一度「添削する」を押してください'; }
       else $('aiStatus').textContent = '合言葉が必要です';
+      return;
+    }
+    if (res.status === 501) {
+      $('aiStatus').textContent = 'この公開先には APIキーが入っていません。下の「APIキーなしで使う」なら、いまの Claude のプランで添削できます';
+      $('aiStatus').className = 'ai-status';
+      $('aiManual').open = true;
       return;
     }
     if (!res.ok) throw new Error(data.message || `エラー（${res.status}）`);
@@ -2881,6 +2950,8 @@ on('revertFlowBtn', 'click', needDoc(() => revertFlow(curItem().flowOf)));
 on('aiBtn', 'click', () => (aiPanel.hidden ? openAiPanel() : closeAiPanel()));
 on('aiClose', 'click', closeAiPanel);
 on('aiRunBtn', 'click', runAi);
+on('aiCopyBtn', 'click', copyAiPrompt);
+on('aiApplyBtn', 'click', applyAiPaste);
 on('aiAcceptAll', 'click', async () => {
   const f = flowOf(curItem());
   if (!f?.marks?.length) return;

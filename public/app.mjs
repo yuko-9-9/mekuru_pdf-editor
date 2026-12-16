@@ -1211,7 +1211,7 @@ const BAND_K = 3;
 function bandLayout(b) {
   const rows = [];
   for (const t of [...b.texts].sort((p, q) => p.y0 - q.y0)) {
-    const top = t.y0, bot = t.y0 + t.n0 * t.size * t.lh;
+    const top = t.y0, bot = t.y0 + textH0(t);
     const r = rows.find((x) => top < x.bot - 0.5 && bot > x.top + 0.5);
     if (r) { r.ts.push(t); r.top = Math.min(r.top, top); r.bot = Math.max(r.bot, bot); }
     else rows.push({ ts: [t], top, bot });
@@ -1223,8 +1223,8 @@ function bandLayout(b) {
     let d = 0, cut = 0;
     for (const t of r.ts) {
       sh[t.id] = off;
-      d = Math.max(d, (wrapBlock(t).length - t.n0) * t.size * t.lh);
-      cut = Math.max(cut, t.cut ?? t.y0 + t.n0 * t.size * t.lh);
+      d = Math.max(d, wrapBlock(t).length * t.size * t.lh - textH0(t));
+      cut = Math.max(cut, t.cut ?? t.y0 + textH0(t));
     }
     if (d > 0.01) { cuts.push({ y: Math.min(cut, b.h - 0.3), d }); off += d; }
   }
@@ -1232,7 +1232,9 @@ function bandLayout(b) {
   return { sh, cuts, h: b.h + off };
 }
 const blockH = (b) => (b.type === 'band' ? bandLayout(b).h : b.h);
-const edited = (t) => t.text !== t.orig;
+const edited = (t) => t.text !== t.orig || !!t.restyled;
+// 変換したときの文字の高さ（大きさを変えても、伸ばす量はここから測る）
+const textH0 = (t) => t.h0 ?? t.n0 * t.size * t.lh;
 
 // 文字の単位：ふつうの段落ブロックそのもの、または帯の中の文字
 function textUnits(f) {
@@ -1280,6 +1282,8 @@ function flowLayout(f) {
     const lines = wrapBlock(u);
     const lh = u.size * u.lh;
     if (pt) gap += Math.max(0, pt.y0);
+    // 段落が今のページに少しだけ入りきらないときは、途中で切らずに丸ごと次のページへ送る
+    if (page().length && y + gap + lines.length * lh > bottom + 0.5 && lines.length * lh <= bottom - f.m.t) { newPage(); gap = pt ? Math.max(0, pt.y0) : 0; }
     let i = 0;
     while (i < lines.length) {
       const y0 = y + gap;
@@ -1539,6 +1543,7 @@ async function analyzePage(item) {
     let name = '';
     try { name = pdfPage.commonObjs.get(l.fontName)?.name || ''; } catch { /* 読み込まれていないフォント */ }
     l.bold = /bold|black|heavy|semibold|demi|w[6-9]\b/i.test(name);
+    l.named = l.bold || /regular|light|thin|book|medium|normal|roman|w[1-5]\b/i.test(name);
     if (/mincho|serif|明朝|times|georgia|garamond/i.test(name) && !/sans/i.test(name)) l.font = 'serif';
     else if (/gothic|sans|ゴシック|arial|helvetica|meiryo|kaku|yugoth|noto ?sans/i.test(name)) l.font = 'sans';
     // 文字の囲みの中に、文字なしの絵でも濃い所が残っていたら（文字が図形で描かれているPDF）、まわりの色で塗りつぶす
@@ -1550,8 +1555,18 @@ async function analyzePage(item) {
         if (dark(px, p)) { a++; if (dark(bx, p)) rest++; }
       }
     }
-    l.ink = a / Math.max(1, (x2 - x1) * (y2 - y1));
-    l.cjk = ((l.str.match(/[\u3000-\u9fff\uff00-\uffef]/g) || []).length / Math.max(1, l.str.replace(/\s/g, '').length)) > 0.5;
+    // 線の太さ：横に続く濃い点の長さの中央値（縦の線の太さにあたる）を、文字の大きさで割る
+    const runs = [];
+    for (let y = y1; y < y2; y++) {
+      let n = 0, peak = 0;
+      for (let x = x1; x <= x2; x++) {
+        const p = (y * PW + x) * 4;
+        const c = x < x2 ? (765 - px[p] - px[p + 1] - px[p + 2]) / 765 : 0;
+        if (c > 0.08) { n += c; peak = Math.max(peak, c); }
+        else if (n) { if (peak > 0.5) runs.push(n / peak); n = 0; peak = 0; }
+      }
+    }
+    l.stem = runs.length > 30 ? median(runs) / (l.size * k) : 0;
     if (a > 20 && rest > a * 0.6) {
       const ring = [];
       for (let x = x1; x < x2; x += 2) for (const y of [clampY(y1 - 2), clampY(y2 + 1)]) ring.push((y * PW + x) * 4);
@@ -1561,13 +1576,14 @@ async function analyzePage(item) {
     }
   }
   bare.ctx.putImageData(bimg, 0, 0);
-  // フォント名で太字とわからなくても、ほかの行よりはっきり濃い行は太字とみなす
-  for (const cjk of [true, false]) {
-    const ls = lines.filter((l) => l.cjk === cjk && l.str.trim().length > 1);
-    if (ls.length < 3) continue;
-    const inks = ls.map((l) => l.ink).sort((p, q) => p - q);
-    const base = inks[Math.floor(inks.length / 4)];
-    for (const l of ls) if (!l.bold && l.ink > base * 1.3) l.bold = true;
+  // フォント名で太さがわからない行は、線の太さがほかの行よりはっきり太いときだけ太字とみなす
+  {
+    const ls = lines.filter((l) => l.stem > 0);
+    if (ls.length >= 3) {
+      const st = ls.map((l) => l.stem).sort((p, q) => p - q);
+      const base = st[Math.floor(st.length / 4)];
+      for (const l of ls) if (!l.named && l.stem > base * 1.3) l.bold = true;
+    }
   }
 
   // 罫線（横線）が間にあるかどうか（表のマスの区切りをまたいで段落をつながないため）
@@ -1847,6 +1863,46 @@ const selectedBlock = () => {
   const f = flowOf(curItem());
   return f && S.selBlock ? f.blocks.find((b) => b.id === S.selBlock) : null;
 };
+// 選んでいる文字（ふつうの段落はそのブロック、表などの帯はその中で最後に押した文字）
+let selText = null;
+const selectedUnit = () => {
+  const b = selectedBlock();
+  if (!b || b.type === 'img') return null;
+  if (b.type === 'text') return b;
+  return b.texts.find((t) => t.id === selText) || b.texts[0] || null;
+};
+// 見出しの大きさは、その文書の本文の大きさをもとに決める
+const LEVELS = { h1: ['大見出し', 1.75], h2: ['中見出し', 1.4], h3: ['小見出し', 1.15], p: ['本文', 1] };
+function bodySize(f) {
+  const xs = textUnits(f).map((u) => u.t).filter((t) => !t.level || t.level === 'p').map((t) => t.size);
+  return xs.length ? median(xs) : 10.5;
+}
+function levelOf(f, t) {
+  if (t.level) return t.level;
+  const r = t.size / bodySize(f);
+  return r > 1.55 ? 'h1' : r > 1.25 ? 'h2' : r > 1.07 || (t.bold && r > 0.99) ? 'h3' : 'p';
+}
+// 文字の書式を変える（表などの帯の中の文字も、変えた文字だけ描き直す）
+async function setTextStyle(patch) {
+  const f = flowOf(curItem());
+  const t = selectedUnit();
+  if (!f || !t) return;
+  commit();
+  if (t.n0 != null && t.h0 == null) t.h0 = t.n0 * t.size * t.lh;
+  if (patch.level) {
+    const body = bodySize(f);
+    const [, r] = LEVELS[patch.level];
+    t.level = patch.level;
+    t.size = Math.round(body * r * 2) / 2;
+    t.bold = patch.level !== 'p';
+    t.lh = patch.level === 'p' ? Math.max(1.5, Math.min(1.9, t.lh)) : Math.min(t.lh, 1.45);
+  }
+  if ('bold' in patch) t.bold = patch.bold;
+  if ('size' in patch) t.size = patch.size;
+  if ('color' in patch) t.color = patch.color;
+  if (t.orig != null) t.restyled = true;
+  await refreshFlow(f);
+}
 
 function newTextBlock(f, ref) {
   const units = textUnits(f).map((u) => u.t).filter((t) => !t.bold);
@@ -1927,23 +1983,20 @@ const moveBlockBy = (id, d) => {
 
 function applyBlockProp(prop, value) {
   const f = flowOf(curItem());
-  const b = selectedBlock();
-  if (prop === 'width' || b.type === 'img') return;
-  if (b.type === 'band') return say('表や見出しの文字は、元の書式のまま直します（文字の大きさ・色は変えられません）');
-  commit();
-  if (prop === 'color') b.color = value;
-  if (prop === 'size') b.size = value;
-  refreshFlow(f);
+  const t = selectedUnit();
+  if (!f || !t || (prop !== 'color' && prop !== 'size')) return;
+  setTextStyle({ [prop]: value });
 }
 
 function syncBlockProps() {
   const b = selectedBlock();
-  const color = b?.color || S.color;
+  const u = selectedUnit();
+  const color = u?.color || S.color;
   document.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.color === color)));
   $('colorPick').value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000';
   const sel = $('sizeSelect');
-  if (b?.type === 'text') {
-    const v = String(b.size);
+  if (u) {
+    const v = String(u.size);
     if (![...sel.options].some((o) => o.value === v)) {
       const o = document.createElement('option');
       o.value = v;
@@ -1953,7 +2006,72 @@ function syncBlockProps() {
     sel.value = v;
   }
   $('deleteAnnBtn').disabled = !b;
-  document.body.dataset.ctx = b ? (b.type === 'text' ? 'text' : 'image') : 'block';
+  document.body.dataset.ctx = b ? (u ? 'text' : 'image') : 'block';
+}
+
+// ブロックを前・次のページへ移す（そのページのいちばん上、または前のページのいちばん下へ）
+async function moveToPage(id, dir, toPart) {
+  const f = flowOf(curItem());
+  const b = f?.blocks.find((x) => x.id === id);
+  if (!b) return;
+  const parts = flowLayout(f);
+  const from = parts.findIndex((p) => p.some((fr) => fr.b === b));
+  const target = toPart ?? from + dir;
+  if (target < 0) return say('いちばん前のページです');
+  if (target === from) return;
+  commit();
+  const rest = f.blocks.filter((x) => x !== b);
+  if (target > from) {
+    // 移す先のページの頭のブロックの前に入れる（なければ、新しいページを作ってそこへ）
+    const head = (parts[target] || []).map((fr) => fr.b).find((x) => x !== b);
+    if (head) {
+      rest.splice(rest.indexOf(head), 0, b);
+      b.breakBefore = true;
+      head.breakBefore = false;
+    } else { rest.push(b); b.breakBefore = true; }
+  } else {
+    const list = (parts[target] || []).map((fr) => fr.b).filter((x) => x !== b);
+    const tail = list[list.length - 1];
+    rest.splice(tail ? rest.indexOf(tail) + 1 : 0, 0, b);
+    // 元の位置で区切りを持っていたら、次のブロックに引き継ぐ
+    if (b.breakBefore) { const nx = f.blocks[f.blocks.indexOf(b) + 1]; if (nx) nx.breakBefore = true; }
+    b.breakBefore = false;
+  }
+  f.blocks = rest;
+  S.selBlock = id;
+  const now = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === b));
+  syncFlowPages(f.id);
+  const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === now);
+  if (pi >= 0) S.cur = pi;
+  await refreshFlow(f);
+  if (now !== target) say('移す先のページに入りきらないので、次のページに置きました');
+  else say(`${pi + 1}ページ目に移しました（⌘Z / Ctrl+Z で戻せます）`);
+}
+
+// ブロックのコピー・貼り付け（別のページや、別のブロック編集の文書へも）
+let blockClip = null;
+function copyBlock(b) {
+  blockClip = structuredClone(b);
+  say('ブロックをコピーしました。貼り付けたい所のブロックを選んで ⌘V / Ctrl+V');
+}
+async function pasteBlock() {
+  const f = flowOf(curItem());
+  if (!f || !blockClip) return;
+  commit();
+  const copy = { ...structuredClone(blockClip), id: `b${uid++}`, breakBefore: false };
+  if (copy.texts) for (const t of copy.texts) t.id = `t${uid++}`;
+  const ref = selectedBlock();
+  let at;
+  if (ref) at = f.blocks.indexOf(ref) + 1;
+  else {
+    const frs = flowLayout(f)[curItem().part] || [];
+    const last = frs[frs.length - 1];
+    at = last ? f.blocks.indexOf(last.b) + 1 : f.blocks.length;
+  }
+  f.blocks.splice(at, 0, copy);
+  S.selBlock = copy.id;
+  await refreshFlow(f);
+  say('貼り付けました');
 }
 
 // ブロックの上との間隔を変える
@@ -1998,6 +2116,7 @@ function blockBtn(icon, title, fn) {
   b.addEventListener('pointerdown', (e) => e.stopPropagation());
   return b;
 }
+const sep = () => { const i = document.createElement('i'); i.className = 'fsep'; return i; };
 function drawFlowLayer() {
   const item = curItem();
   const on = S.pages.length > 0 && S.tool === 'block';
@@ -2047,15 +2166,33 @@ function drawFlowLayer() {
     if (b.id === S.selBlock && first && flowEd?.blk !== b) {
       const bar = document.createElement('div');
       bar.className = 'fbar';
-      if (b.type === 'text') bar.append(blockBtn('text', '直す（Enter）', () => openFlowEditor(b.id)));
-      else if (b.type === 'band' && b.texts.length) bar.append(blockBtn('text', '文字を直す（Enter）', () => openFlowEditor(b.texts[0].id)));
+      const u = selectedUnit();
+      if (u) {
+        bar.append(blockBtn('text', '文字を直す（Enter）', () => openFlowEditor(u.id)));
+        // 見出し・本文と、太字
+        const lv = document.createElement('select');
+        lv.className = 'fstyle';
+        lv.title = '見出し・本文';
+        lv.setAttribute('aria-label', '見出し・本文');
+        for (const [key, [label]] of Object.entries(LEVELS)) lv.add(new Option(label, key));
+        lv.value = levelOf(f, u);
+        lv.addEventListener('pointerdown', (e) => e.stopPropagation());
+        lv.addEventListener('change', () => setTextStyle({ level: lv.value }));
+        const bold = blockBtn('bold', '太字（⌘B）', () => setTextStyle({ bold: !u.bold }));
+        bold.setAttribute('aria-pressed', String(!!u.bold));
+        bar.append(lv, bold, sep());
+      }
       bar.append(
         blockBtn('up', '前へ（Alt+↑）', () => moveBlockBy(b.id, -1)),
         blockBtn('down', '後ろへ（Alt+↓）', () => moveBlockBy(b.id, 1)),
+        blockBtn('page-up', '前のページへ移す', () => moveToPage(b.id, -1)),
+        blockBtn('page-down', '次のページへ移す', () => moveToPage(b.id, 1)),
+        sep(),
         blockBtn('gap-less', `上との間隔をせまく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, -4)),
         blockBtn('gap-more', `上との間隔をひろく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, 4)),
+        sep(),
         blockBtn('page-plus', 'この下に段落を足す', () => addBlockAfter(b.id)),
-        blockBtn('copy', '複製（⌘D）', () => duplicateBlock(b.id)),
+        blockBtn('copy', '複製（⌘D）。⌘C でコピーして、別のページで ⌘V で貼り付けもできます', () => duplicateBlock(b.id)),
         blockBtn('trash', '削除（Delete）', () => deleteBlock(b.id)),
       );
       if (fr.y * z < 44) bar.classList.add('below');
@@ -2072,7 +2209,7 @@ function drawFlowLayer() {
       for (const p of placements(fr)) {
         if (flowEd?.b === p.t) continue;
         const h = document.createElement('div');
-        h.className = 'ftext';
+        h.className = b.id === S.selBlock && selectedUnit() === p.t ? 'ftext sel' : 'ftext';
         h.dataset.id = b.id;
         h.dataset.tid = p.t.id;
         h.title = 'ダブルクリックで直す';
@@ -2140,6 +2277,7 @@ flowLayer.addEventListener('pointerdown', (e) => {
   }
   // 選んであるブロックをもう一度押す・ダブルクリックで直す
   const tapId = hot ? hot.dataset.tid : b.id;
+  if (hot) selText = hot.dataset.tid;
   const dbl = lastBlockTap.id === tapId && e.timeStamp - lastBlockTap.t < 450;
   lastBlockTap = { id: tapId, t: e.timeStamp };
   if (b.type === 'text' && (dbl || S.selBlock === b.id)) { openFlowEditor(b.id); return; }
@@ -2166,6 +2304,18 @@ flowLayer.addEventListener('pointermove', (e) => {
   }
   const dy = e.clientY - fdrag.y0;
   if (fdrag.soft && !fdrag.moved && Math.abs(dy) < 6) return;
+  // 左のページ一覧の上に持っていったら、そのページへ移す
+  const li = thumbUnder(e, fdrag.f);
+  document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x !== li && x.classList.remove('drop-to'));
+  if (li) {
+    li.classList.add('drop-to');
+    fdrag.moved = true;
+    fdrag.page = S.pages.find((p) => p.key === li.dataset.key);
+    flowLayer.querySelector('.fdrop')?.remove();
+    if (fdrag.el) fdrag.el.style.transform = `translateY(${dy}px)`;
+    return;
+  }
+  fdrag.page = null;
   fdrag.moved = true;
   fdrag.el?.classList.add('dragging');
   if (fdrag.el) fdrag.el.style.transform = `translateY(${dy}px)`;
@@ -2185,10 +2335,17 @@ flowLayer.addEventListener('pointermove', (e) => {
   if (!line) { line = document.createElement('div'); line.className = 'fdrop'; flowLayer.append(line); }
   line.style.top = `${lineY * z}px`;
 });
+function thumbUnder(e, f) {
+  const li = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#thumbList li');
+  const item = li && S.pages.find((p) => p.key === li.dataset.key);
+  return item?.flowOf === f.id ? li : null;
+}
 async function endFlowDrag() {
   const d = fdrag;
   fdrag = null;
+  document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x.classList.remove('drop-to'));
   if (!d) return;
+  if (d.kind === 'move' && d.page) { await moveToPage(d.b.id, 0, d.page.part); drawFlowLayer(); return; }
   if (d.kind === 'resize') {
     if (d.moved) { hist.undo.push(d.before); hist.redo = []; updateHistButtons(); }
     await refreshFlow(d.f);
@@ -3367,12 +3524,15 @@ window.addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isComposing) return;
   if (k === 'escape' && !markPop.hidden) { closeMarkPop(); return; }
+  if (mod && k === 'v' && S.tool === 'block' && blockClip && flowOf(curItem())) { e.preventDefault(); pasteBlock(); return; }
   if (S.tool === 'block' && S.selBlock && selectedBlock()) {
     const b = selectedBlock();
     if (k === 'enter' && (b.type === 'text' || b.texts?.length)) { e.preventDefault(); openFlowEditor(b.type === 'text' ? b.id : b.texts[0].id); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteBlock(b.id); return; }
     if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) { e.preventDefault(); moveBlockBy(b.id, k === 'arrowup' ? -1 : 1); return; }
     if (mod && k === 'd') { e.preventDefault(); duplicateBlock(b.id); return; }
+    if (mod && k === 'c') { e.preventDefault(); copyBlock(b); return; }
+    if (mod && k === 'b' && selectedUnit()) { e.preventDefault(); setTextStyle({ bold: !selectedUnit().bold }); return; }
     if (k === 'escape') { S.selBlock = null; drawFlowLayer(); return; }
   }
   if (mod && k === 'c') { if (copyAnn()) e.preventDefault(); return; }
@@ -3460,4 +3620,4 @@ restore()
   })
   .catch((err) => { console.error(err); render(); });
 // 動作確認用（?debug のときだけ）
-if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock };
+if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock, textUnits };

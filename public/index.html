@@ -89,7 +89,7 @@
   </label>
 
   <div class="top-actions">
-    <button id="helpBtn" type="button" class="icon-btn" title="使い方とショートカット（?）" aria-label="使い方とショートカット"><svg><use href="#i-help"/></svg></button>
+    <button id="helpBtn" type="button" class="icon-btn" title="使い方ガイド（?）" aria-label="使い方ガイド"><svg><use href="#i-help"/></svg></button>
     <button id="openBtn" type="button" class="btn"><svg><use href="#i-open"/></svg><span>開く</span></button>
     <button id="mergeBtn" type="button" class="btn needs-doc"><svg><use href="#i-merge"/></svg><span>結合</span></button>
     <details class="menu needs-doc">
@@ -205,7 +205,7 @@
       <span><kbd>T</kbd> 文字</span>
       <span><kbd>V</kbd> 選んでドラッグで移動</span>
       <span>ダブルクリックで文字を直す</span>
-      <span><kbd>?</kbd> ショートカット一覧</span>
+      <span><kbd>?</kbd> 使い方ガイド</span>
       <button id="hintClose" type="button" class="icon-btn small" aria-label="ヒントを閉じる"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="canvas-area">
@@ -213,7 +213,10 @@
         <svg class="empty-logo"><use href="#i-logo"/></svg>
         <h1>PDFを開いて、書き込んで、そのまま書き出す</h1>
         <p>ここにPDFをドラッグ＆ドロップするか、ボタンから選んでください。</p>
-        <button id="emptyOpenBtn" type="button" class="btn primary big"><svg><use href="#i-open"/></svg><span>PDFを選ぶ</span></button>
+        <div class="empty-actions">
+          <button id="emptyOpenBtn" type="button" class="btn primary big"><svg><use href="#i-open"/></svg><span>PDFを選ぶ</span></button>
+          <button id="emptyGuideBtn" type="button" class="btn big"><svg><use href="#i-help"/></svg><span>使い方ガイド</span></button>
+        </div>
         <ul class="feature-list">
           <li><svg><use href="#i-text"/></svg>文字・図形・ペン・マーカー</li>
           <li><svg><use href="#i-merge"/></svg>並べ替え・回転・削除・結合</li>
@@ -321,6 +324,124 @@
   <div class="dialog-actions">
     <button id="signCancelBtn" type="button" class="btn">キャンセル</button>
     <button id="signUseBtn" type="button" class="btn primary" disabled>ページに入れる</button>
+  </div>
+</dialog>
+
+<dialog id="guideDialog" class="dialog guide" aria-label="使い方ガイド">
+  <div class="guide-top">
+    <span class="guide-kicker">使い方ガイド</span>
+    <span id="guideCount" class="guide-count"></span>
+    <button id="guideClose" type="button" class="icon-btn small" aria-label="閉じる" title="閉じる"><svg><use href="#i-close"/></svg></button>
+  </div>
+  <nav class="guide-tabs" id="guideTabs" aria-label="ガイドの項目"></nav>
+  <div class="guide-steps">
+    <section class="guide-step" data-title="はじめに">
+      <div class="guide-art"><svg class="ga-big"><use href="#i-logo"/></svg>
+        <div class="ga-chips"><span><svg><use href="#i-lock"/></svg>送信しない</span><span><svg><use href="#i-check"/></svg>自動保存</span></div></div>
+      <div class="guide-text">
+        <h2>PDFを開いて、直して、そのまま書き出す</h2>
+        <p>mekuru はブラウザーだけで動くPDFエディターです。インストールもログインも要りません。</p>
+        <ul>
+          <li>開いたファイルは<b>どこにも送られません</b>（AIで添削するときだけ、選んだ文字を送ります）</li>
+          <li>作業は<b>自動で保存</b>されます。閉じても、次に開いたときに続きから</li>
+          <li>直した結果は、右上の <b>「PDFを書き出す」</b> で新しいPDFとして保存</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="開く">
+      <div class="guide-art"><svg class="ga-big"><use href="#i-open"/></svg>
+        <div class="ga-chips"><span>ドラッグ＆ドロップ</span><span><kbd>⌘</kbd><kbd>O</kbd></span></div></div>
+      <div class="guide-text">
+        <h2>1. PDFを開く</h2>
+        <ul>
+          <li>PDFを画面に<b>ドラッグ＆ドロップ</b>するか、右上の <b>「開く」</b> から選びます</li>
+          <li>もう1つ開くと、今のPDFの<b>後ろにつなげます</b>（「結合」ボタンでも同じ）</li>
+          <li>左の一覧でページを選び、下のバーで拡大・縮小やページ全体表示ができます</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="書き込む">
+      <div class="guide-art">
+        <div class="ga-tools"><span><svg><use href="#i-text"/></svg>文字</span><span><svg><use href="#i-pen"/></svg>ペン</span><span><svg><use href="#i-marker"/></svg>マーカー</span><span><svg><use href="#i-rect"/></svg>四角</span><span><svg><use href="#i-arrow"/></svg>矢印</span><span><svg><use href="#i-sign"/></svg>署名</span><span><svg><use href="#i-stamp"/></svg>はんこ</span><span><svg><use href="#i-image"/></svg>画像</span></div></div>
+      <div class="guide-text">
+        <h2>2. 書き込む</h2>
+        <ul>
+          <li>上のツールバーで道具を選んで、ページの上をクリック・ドラッグ</li>
+          <li><b>文字</b>はクリックした場所に入力。<kbd>Enter</kbd> で確定、<kbd>Shift</kbd>+<kbd>Enter</kbd> で改行</li>
+          <li><b>選択</b>（<kbd>V</kbd>）で動かす・角で大きさを変える。<b>ダブルクリック</b>で文字を直す</li>
+          <li>色・太さ・文字の大きさはツールバーの右側で。署名は一度書けば保存して使い回せます</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="元の文字を直す">
+      <div class="guide-art"><div class="ga-demo"><span class="ga-old">2026年<s>3月</s></span><span class="ga-arrow">→</span><span class="ga-new">2026年4月</span></div>
+        <div class="ga-chips"><span><svg><use href="#i-retext"/></svg>文字を直す <kbd>E</kbd></span></div></div>
+      <div class="guide-text">
+        <h2>3. PDFにもともとある文字を直す</h2>
+        <ul>
+          <li>ツールバーの <b>「文字を直す」</b> を選び、直したい<b>行をクリック</b></li>
+          <li>その行が同じ位置・大きさの入力欄に変わるので、そのまま書き直せます</li>
+          <li>ちょっとした数字や名前の修正に向いています。段落ごと書き直すなら次の「ブロック編集」へ</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="ブロック編集">
+      <div class="guide-art"><div class="ga-blocks"><div class="gb gb-sel"><i></i><i></i><i class="short"></i><span class="gb-grip">⋮⋮</span></div><div class="gb gb-img"></div><div class="gb"><i></i><i class="short"></i></div></div>
+        <div class="ga-chips"><span><svg><use href="#i-blocks"/></svg>ブロック <kbd>B</kbd></span></div></div>
+      <div class="guide-text">
+        <h2>4. ブロック編集（Wordのように直す）</h2>
+        <ul>
+          <li><b>「ブロック」</b> を選んで「このページを変換」。段落や画像が<b>ブロック</b>に分かれます</li>
+          <li>段落を<b>ダブルクリック</b>してそのまま書き直し。文字が増えると<b>枠が伸び</b>、入りきらない分は<b>次のページが自動で増えます</b></li>
+          <li>左の <b>⋮⋮</b> をドラッグ、または <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> で<b>並べ替え</b>。上に出るボタンで追加・複製・削除</li>
+          <li>表や色付きの背景は画像のブロックになります（中の文字は直せません）。「…」メニューからいつでも元に戻せます</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="AI添削">
+      <div class="guide-art"><div class="ga-pop"><div class="ga-line">会議の内容を<mark>ご説明します</mark>。</div><div class="ga-card"><del>説明します</del> → <ins>ご説明します</ins><small>ていねいな言い方に</small></div></div>
+        <div class="ga-chips"><span class="ai"><svg><use href="#i-sparkle"/></svg>AI添削</span></div></div>
+      <div class="guide-text">
+        <h2>5. Claude で添削する</h2>
+        <ul>
+          <li>ツールバーの <b>「AI添削」</b> を開き、<b>誤字・表現 / 構成の見直し / 簡潔に / ていねいに</b> から選ぶ</li>
+          <li>直った所に<b>色</b>がつきます。押すと<b>変更前 → 変更後</b>と理由が出て、1か所ずつ<b>元に戻す</b>ことも</li>
+          <li>何回か添削すると<b>版ごとに色が変わり</b>、右の「版の履歴」から原文や前の版に戻せます</li>
+          <li>APIキーが無くても大丈夫：<b>「APIキーなしで使う」</b>で頼む文をコピー → claude.ai に貼る → 返事を貼り戻す</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="ページの整理">
+      <div class="guide-art"><div class="ga-pages"><span>1</span><span class="drag">3</span><span>2</span></div>
+        <div class="ga-chips"><span><svg><use href="#i-rotate"/></svg>回転</span><span><svg><use href="#i-copy"/></svg>複製</span><span><svg><use href="#i-trash"/></svg>削除</span><span><svg><use href="#i-extract"/></svg>抽出</span></div></div>
+      <div class="guide-text">
+        <h2>6. ページを並べ替える・まとめる</h2>
+        <ul>
+          <li>左の一覧で、ページを<b>ドラッグして並べ替え</b></li>
+          <li>各ページの下のボタンで、移動・<b>回転</b>・複製・<b>削除</b></li>
+          <li>チェックを入れたページだけを<b>抽出</b>して、別のPDFにできます</li>
+          <li>白紙のページの追加は右上の「…」メニューから</li>
+        </ul>
+      </div>
+    </section>
+    <section class="guide-step" data-title="保存する">
+      <div class="guide-art"><svg class="ga-big"><use href="#i-download"/></svg>
+        <div class="ga-chips"><span><kbd>⌘</kbd><kbd>S</kbd> 書き出す</span><span><kbd>⌘</kbd><kbd>Z</kbd> 元に戻す</span></div></div>
+      <div class="guide-text">
+        <h2>7. 書き出す・最初に戻る</h2>
+        <ul>
+          <li>右上の <b>「PDFを書き出す」</b>（<kbd>⌘</kbd><kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd>）で、直したPDFをダウンロード</li>
+          <li>間違えたら <kbd>⌘</kbd><kbd>Z</kbd> で元に戻せます</li>
+          <li>左上のロゴを押すと、<b>保存するか確認</b>してから最初の画面に戻ります</li>
+          <li>キーボードの近道は <button type="button" class="link-btn" id="guideShortcuts">ショートカット一覧</button> へ</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+  <div class="guide-nav">
+    <button id="guidePrev" type="button" class="btn"><svg><use href="#i-prev"/></svg><span>前へ</span></button>
+    <div class="guide-dots" id="guideDots"></div>
+    <button id="guideNext" type="button" class="btn primary" autofocus><span>次へ</span><svg><use href="#i-next"/></svg></button>
   </div>
 </dialog>
 

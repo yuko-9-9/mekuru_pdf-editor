@@ -3027,7 +3027,51 @@ on('selClearBtn', 'click', () => {
   updateExtractBtn();
   scheduleSave();
 });
-on('helpBtn', 'click', () => $('helpDialog').showModal());
+on('helpBtn', 'click', () => openGuide());
+on('emptyGuideBtn', 'click', () => openGuide(0));
+
+/* ---------- 使い方ガイド（ステップごとに見る） ---------- */
+const guideSteps = [...document.querySelectorAll('.guide-step')];
+let guideAt = 0;
+guideSteps.forEach((st, i) => {
+  const tab = document.createElement('button');
+  tab.type = 'button';
+  tab.textContent = st.dataset.title;
+  tab.addEventListener('click', () => showGuide(i));
+  $('guideTabs').append(tab);
+  const dot = document.createElement('button');
+  dot.type = 'button';
+  dot.setAttribute('aria-label', `${i + 1}. ${st.dataset.title}`);
+  dot.addEventListener('click', () => showGuide(i));
+  $('guideDots').append(dot);
+});
+function showGuide(i) {
+  guideAt = Math.max(0, Math.min(guideSteps.length - 1, i));
+  guideSteps.forEach((st, k) => { st.hidden = k !== guideAt; });
+  [...$('guideTabs').children].forEach((b, k) => b.setAttribute('aria-current', String(k === guideAt)));
+  [...$('guideDots').children].forEach((b, k) => b.setAttribute('aria-current', String(k === guideAt)));
+  $('guideCount').textContent = `${guideAt + 1} / ${guideSteps.length}`;
+  $('guidePrev').disabled = guideAt === 0;
+  const last = guideAt === guideSteps.length - 1;
+  $('guideNext').querySelector('span').textContent = last ? 'はじめる' : '次へ';
+  $('guideTabs').children[guideAt]?.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+function openGuide(i = guideAt) {
+  showGuide(i);
+  $('guideDialog').showModal();
+  localStorage.setItem('mekuru.guideSeen', '1');
+}
+on('guidePrev', 'click', () => showGuide(guideAt - 1));
+on('guideNext', 'click', () => (guideAt === guideSteps.length - 1 ? $('guideDialog').close() : showGuide(guideAt + 1)));
+on('guideClose', 'click', () => $('guideDialog').close());
+on('guideShortcuts', 'click', () => { $('guideDialog').close(); $('helpDialog').showModal(); });
+$('guideDialog').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') { e.preventDefault(); showGuide(guideAt + 1); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); showGuide(guideAt - 1); }
+});
+// 外側（暗い部分）を押したら閉じる
+$('guideDialog').addEventListener('click', (e) => { if (e.target === $('guideDialog')) $('guideDialog').close(); });
+
 on('helpClose', 'click', () => $('helpDialog').close());
 on('openInput', 'change', (e) => withFile(e.target, openFresh));
 on('mergeInput', 'change', (e) => withFile(e.target, mergeFile));
@@ -3115,7 +3159,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === 'x') { if (copyAnn()) { e.preventDefault(); deleteSelectedAnn(); } return; }
   if (mod && k === 'v') { if (clip) { e.preventDefault(); pasteAnn(); } return; }
   if (mod && k === 'd') { e.preventDefault(); if (copyAnn()) pasteAnn(); return; }
-  if (!mod && (e.key === '?' || (e.shiftKey && k === '/'))) { $('helpDialog').showModal(); return; }
+  if (!mod && (e.key === '?' || (e.shiftKey && k === '/'))) { openGuide(); return; }
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
   if (mod && k === 'f') { e.preventDefault(); $('searchInput').focus(); return; }
@@ -3189,7 +3233,11 @@ window.addEventListener('beforeunload', () => { if (saveTimer) saveNow(); });
 setTool('select');
 updateHistButtons();
 restore()
-  .then((ok) => (ok ? renderAll() : render()))
+  .then((ok) => {
+    // はじめて来た人には、最初に使い方ガイドを見せる
+    if (!ok && !localStorage.getItem('mekuru.guideSeen')) openGuide(0);
+    return ok ? renderAll() : render();
+  })
   .catch((err) => { console.error(err); render(); });
 // 動作確認用（?debug のときだけ）
 if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock };

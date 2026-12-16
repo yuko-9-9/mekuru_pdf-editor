@@ -62,12 +62,15 @@
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4"/><path d="M8 20v-6h8v6"/></symbol>
     <symbol id="i-load" viewBox="0 0 24 24"><path d="M12 15V4"/><path d="m8 8 4-4 4 4"/><path d="M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-blocks" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M7.5 7h6M7.5 17h9"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2L20.5 12l-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/><path d="M19 3v3M17.5 4.5h3"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
   </defs>
 </svg>
 
 <header class="topbar">
-  <a class="brand" href="./" aria-label="mekuru">
+  <a class="brand" href="./" id="homeBtn" aria-label="mekuru（最初の画面に戻る）" title="最初の画面に戻る">
     <svg class="brand-mark"><use href="#i-logo"/></svg>
     <span class="brand-name">mekuru</span>
   </a>
@@ -94,13 +97,15 @@
       <div class="menu-list" role="menu">
         <button id="blankPageBtn" type="button" role="menuitem"><svg><use href="#i-page-plus"/></svg><span>白紙のページを追加</span></button>
         <button id="dupPageBtn" type="button" role="menuitem"><svg><use href="#i-copy"/></svg><span>このページを複製</span></button>
+        <button id="convertFlowBtn" type="button" role="menuitem"><svg><use href="#i-blocks"/></svg><span>このページをブロック編集にする</span><small>段落ごとに直す・並べ替える</small></button>
+        <button id="revertFlowBtn" type="button" role="menuitem" hidden><svg><use href="#i-undo"/></svg><span>ブロック編集をやめて元に戻す</span><small>ブロックで直した内容は消えます</small></button>
         <button id="extractBtn" type="button" role="menuitem"><svg><use href="#i-extract"/></svg><span>チェックしたページを抽出</span><small>左の一覧でチェック</small></button>
         <hr />
         <button id="clearAnnBtn" type="button" role="menuitem"><svg><use href="#i-sweep"/></svg><span>このページの書き込みを全部消す</span></button>
         <button id="saveAnnBtn" type="button" role="menuitem"><svg><use href="#i-save"/></svg><span>書き込みを保存（JSON）</span></button>
         <button id="loadAnnBtn" type="button" role="menuitem"><svg><use href="#i-load"/></svg><span>書き込みを読み込む</span></button>
         <hr />
-        <button id="closeBtn" type="button" role="menuitem" class="danger"><svg><use href="#i-close"/></svg><span>閉じる</span><small>自動保存した内容も消えます</small></button>
+        <button id="closeBtn" type="button" role="menuitem" class="danger"><svg><use href="#i-close"/></svg><span>閉じて最初の画面へ</span><small>保存するか確認します</small></button>
       </div>
     </details>
     <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-download"/></svg><span class="long">PDFを書き出す</span><span class="short">書き出す</span></button>
@@ -129,6 +134,10 @@
     <div class="toolbar" role="toolbar" aria-label="書き込みツール">
       <div class="tool-group">
         <button type="button" data-tool="select"><svg><use href="#i-select"/></svg></button>
+      </div>
+      <div class="tool-group">
+        <button type="button" data-tool="block"><svg><use href="#i-blocks"/></svg></button>
+        <button id="aiBtn" type="button" class="insert ai-btn" title="Claudeで添削・構成の見直し"><svg><use href="#i-sparkle"/></svg><span class="cap">AI添削</span></button>
       </div>
       <div class="tool-group">
         <button type="button" data-tool="text"><svg><use href="#i-text"/></svg></button>
@@ -215,6 +224,9 @@
         <canvas id="pdfCanvas"></canvas>
         <svg id="annOverlay"></svg>
         <textarea id="textEditor" class="text-editor" rows="1" spellcheck="false" hidden aria-label="文字を入力"></textarea>
+        <div id="flowLayer" hidden></div>
+        <textarea id="flowEditor" class="flow-editor" rows="1" spellcheck="false" hidden aria-label="段落を直す"></textarea>
+        <div id="markPop" class="mark-pop" role="dialog" aria-label="添削の変更点" hidden></div>
       </div>
       <div id="searchResults"></div>
     </div>
@@ -234,6 +246,50 @@
     </div>
   </main>
 </div>
+
+<aside id="aiPanel" class="ai-panel" aria-label="AIで添削" hidden>
+  <div class="ai-head">
+    <svg><use href="#i-sparkle"/></svg>
+    <h2>AIで添削</h2>
+    <button id="aiClose" type="button" class="icon-btn small" aria-label="閉じる" title="閉じる"><svg><use href="#i-close"/></svg></button>
+  </div>
+  <div class="ai-body">
+    <div class="ai-modes" role="radiogroup" aria-label="何をするか">
+      <label><input type="radio" name="aiMode" value="proofread" checked /><span><b>誤字・表現を直す</b><small>意味は変えずに最小限</small></span></label>
+      <label><input type="radio" name="aiMode" value="structure" /><span><b>構成を見直す</b><small>段落の順番やつなぎを整える</small></span></label>
+      <label><input type="radio" name="aiMode" value="concise" /><span><b>簡潔にする</b><small>回りくどい所を短く</small></span></label>
+      <label><input type="radio" name="aiMode" value="polite" /><span><b>ていねいにする</b><small>社外向けの言い回しに</small></span></label>
+    </div>
+    <textarea id="aiNote" rows="2" placeholder="ほかに伝えたいこと（なくてもOK）&#10;例：取引先に送る見積もりの説明です"></textarea>
+    <div class="ai-run">
+      <select id="aiScope" aria-label="対象">
+        <option value="page">このページ</option>
+        <option value="all">このブロック文書ぜんぶ</option>
+      </select>
+      <button id="aiRunBtn" type="button" class="btn primary"><svg><use href="#i-sparkle"/></svg><span>添削する</span></button>
+    </div>
+    <p id="aiStatus" class="ai-status" aria-live="polite"></p>
+    <h3>版の履歴</h3>
+    <p id="aiEmpty" class="ai-empty">添削すると、ここに版の履歴と変更点が並びます。</p>
+    <ol id="aiVersions" class="ai-versions"></ol>
+    <h3>変更点<span id="aiChangeCount"></span></h3>
+    <div id="aiChanges" class="ai-changes"></div>
+    <div id="aiBulk" class="ai-bulk" hidden>
+      <button id="aiAcceptAll" type="button" class="btn small">すべてOK（印を消す）</button>
+    </div>
+    <p class="ai-note">添削するときだけ、選んだ範囲の文字が Anthropic の Claude に送られます。</p>
+  </div>
+</aside>
+
+<dialog id="leaveDialog" class="dialog leave">
+  <h2>変更を保存しますか？</h2>
+  <p class="dialog-sub">最初の画面に戻ると、いま開いているPDFと書き込みはこのブラウザーから消えます。</p>
+  <div class="dialog-actions">
+    <button id="leaveCancel" type="button" class="btn">キャンセル</button>
+    <button id="leaveDiscard" type="button" class="btn danger">保存しないで戻る</button>
+    <button id="leaveSave" type="button" class="btn primary"><svg><use href="#i-download"/></svg><span>PDFを保存して戻る</span></button>
+  </div>
+</dialog>
 
 <dialog id="signDialog" class="dialog">
   <h2>署名を書く</h2>
@@ -271,6 +327,13 @@
         <dt><kbd>R</kbd> <kbd>O</kbd> <kbd>A</kbd></dt><dd>四角 / 丸 / 矢印</dd>
         <dt><kbd>W</kbd></dt><dd>白で隠す（見た目だけ。元の文字データは残ります）</dd>
         <dt>ダブルクリック</dt><dd>文字・メモを直す</dd>
+      </dl>
+      <h3>ブロック編集</h3>
+      <dl>
+        <dt><kbd>B</kbd></dt><dd>ブロック編集（段落ごとに直す。文字が増えると枠が広がり、ページも自動で増える）</dd>
+        <dt>⋮⋮ をドラッグ</dt><dd>ブロックを並べ替え（<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> でも）</dd>
+        <dt><kbd>Enter</kbd> / <kbd>Esc</kbd></dt><dd>選んだ段落を直す / 直し終わる</dd>
+        <dt>AI添削</dt><dd>Claude が直した所に色がつく。押すと変更前と理由が出る</dd>
       </dl>
     </section>
     <section>

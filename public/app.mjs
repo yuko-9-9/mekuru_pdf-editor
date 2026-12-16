@@ -23,6 +23,9 @@ const S = {
   size: 16, // 文字の大きさ（pt）
   selected: new Set(), // 抽出対象の頁（page.key）
   selAnn: null, // 選択中の注釈 id
+  flows: {}, // ブロック編集の文書 id -> { id, W, H, m, blocks, marks, versions, src }
+  assets: {}, // ブロックの画像 id -> dataURL（取り消しの記録に何度も複製しないよう分けて持つ）
+  selBlock: null, // 選択中のブロック id
 };
 
 const byDoc = (id) => S.docs.find((d) => d.id === id);
@@ -44,7 +47,8 @@ function blankPage(size) {
     getTextContent: async () => ({ items: [] }),
   };
 }
-async function getPage(item) {
+async function getPage(item, opts) {
+  if (item.flowOf && S.flows[item.flowOf]) return flowPage(item, opts);
   if (item.blank) return blankPage(item.blank);
   return byDoc(item.docId).pdf.getPage(item.num);
 }
@@ -116,6 +120,8 @@ async function saveNow() {
       uid,
       docs: S.docs.map((d) => ({ id: d.id, name: d.name })),
       pages: snapshotPages(),
+      flows: S.flows,
+      assets: S.assets,
       cur: S.cur,
       zoom: S.zoom,
       selected: [...S.selected],
@@ -142,6 +148,8 @@ async function restore() {
     const bytes = await store.get(`doc:${d.id}`);
     if (bytes) await loadDoc(d.name, bytes, d.id, false);
   }
+  S.flows = sess.flows || {};
+  S.assets = sess.assets || {};
   S.pages = sess.pages.filter((p) => p.blank || byDoc(p.docId));
   if (!S.pages.length) return false;
   uid = sess.uid;
@@ -154,7 +162,7 @@ async function restore() {
 
 /* ---------- 元に戻す・やり直し ---------- */
 const hist = { undo: [], redo: [] };
-const histState = () => ({ pages: snapshotPages(), cur: S.cur, selected: [...S.selected] });
+const histState = () => ({ pages: snapshotPages(), flows: structuredClone(S.flows), cur: S.cur, selected: [...S.selected] });
 // 変更の直前に呼ぶ
 function commit() {
   hist.undo.push(histState());
@@ -164,9 +172,13 @@ function commit() {
 }
 async function applyHist(from, to) {
   if (!from.length) return;
+  if (flowEd) await closeFlowEditor(true);
   to.push(histState());
   const st = from.pop();
   S.pages = st.pages;
+  S.flows = st.flows || {};
+  S.selBlock = null;
+  closeMarkPop();
   S.cur = Math.min(st.cur, S.pages.length - 1);
   S.selected = new Set(st.selected);
   S.selAnn = null;
@@ -207,6 +219,9 @@ async function openFresh(file) {
   S.docs = [doc];
   thumbCache.clear();
   S.pages = [];
+  S.flows = {};
+  S.assets = {};
+  S.selBlock = null;
   S.selected = new Set();
   S.selAnn = null;
   S.cur = 0;
@@ -251,8 +266,13 @@ async function loadFile(fn, f) {
 async function closeDoc() {
   if (!S.pages.length) return;
   await store.clear().catch(() => {});
+  closeFlowEditor(false);
+  closeMarkPop();
   S.docs = [];
   S.pages = [];
+  S.flows = {};
+  S.assets = {};
+  S.selBlock = null;
   S.selected = new Set();
   S.selAnn = null;
   hist.undo = [];
@@ -280,7 +300,7 @@ async function render() {
     return;
   }
   const item = curItem();
-  const pdfPage = await getPage(item);
+  const pdfPage = await getPage(item, { skip: flowEd?.b.id, marks: true });
   const dpr = window.devicePixelRatio || 1;
   const vp = pdfPage.getViewport({ scale: S.zoom, rotation: pageRot(pdfPage, item) });
   // 連続で描き直すと同じcanvasに重なるので、前の描画は止める
@@ -307,13 +327,17 @@ async function render() {
   overlay.style.height = `${vp.height}px`;
   drawOverlay();
   if (editing) placeEditor();
+  drawFlowLayer();
+  if (flowEd) placeFlowEditor();
+  $('convertFlowBtn').hidden = !!item.flowOf;
+  $('revertFlowBtn').hidden = !item.flowOf;
   $('pageTotal').textContent = String(S.pages.length);
   $('pageInput').value = String(S.cur + 1);
   $('pageInput').max = String(S.pages.length);
   $('zoomLabel').textContent = `${Math.round(S.zoom * 100)}%`;
   $('prevBtn').disabled = S.cur === 0;
   $('nextBtn').disabled = S.cur === S.pages.length - 1;
-  const names = [...new Set(S.pages.filter((p) => !p.blank).map((p) => byDoc(p.docId).name))].join(' + ') || '新しい文書';
+  const names = [...new Set(S.docs.map((d) => d.name))].join(' + ') || '新しい文書';
   status.textContent = `${names}（${S.pages.length}ページ）`;
   status.title = status.textContent;
   markCurrentThumb();
@@ -325,6 +349,8 @@ function goPage(i) {
   i = Math.max(0, Math.min(i, S.pages.length - 1));
   if (i === S.cur) { render(); return; }
   closeEditor(true);
+  if (flowEd) closeFlowEditor(true);
+  closeMarkPop();
   S.cur = i;
   S.selAnn = null;
   render();
@@ -523,6 +549,7 @@ function rotateAnn(a, W, H) {
 }
 
 async function rotatePage(i) {
+  if (S.pages[i].flowOf) return say('ブロック編集のページは回転できません');
   closeEditor(true);
   commit();
   const item = S.pages[i];
@@ -538,6 +565,7 @@ async function rotatePage(i) {
 const cloneAnns = (anns) => structuredClone(anns).map((a) => ({ ...a, id: `a${uid++}` }));
 
 async function duplicatePage(i) {
+  if (S.pages[i].flowOf) return say('ブロック編集のページは複製できません（ブロックの複製は ⌘D / Ctrl+D）');
   commit();
   const src = S.pages[i];
   const copy = { ...src, key: `${src.key}-c${uid++}`, anns: cloneAnns(src.anns) };
@@ -564,6 +592,7 @@ async function addBlankPage() {
 }
 
 async function deletePage(i) {
+  if (S.pages[i].flowOf && flowOf(S.pages[i])) return deleteFlowPage(i);
   if (S.pages.length <= 1) {
     say('最後の1ページは削除できません');
     return;
@@ -627,6 +656,7 @@ const TOOLS = {
   arrow: { key: 'a', label: '矢印' },
   white: { key: 'w', label: '白で隠す（下の文字データは残ります）', short: '白で隠す' },
   retext: { key: 'e', label: 'PDFの文字を書き換える（行をクリック）', short: '文字を直す' },
+  block: { key: 'b', label: 'ブロック編集（段落ごとに直す・並べ替える）', short: 'ブロック' },
 };
 const LINE_H = 1.3;
 const TEXT_FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
@@ -1016,8 +1046,21 @@ const lineCache = new Map(); // `${key}:${rot}` -> 行の一覧（画面上の�
 async function textLines(item) {
   const ck = `${item.key}:${item.rot}`;
   if (lineCache.has(ck)) return lineCache.get(ck);
+  if (item.flowOf) return [];
   const pdfPage = await getPage(item);
   const vp = pdfPage.getViewport({ scale: 1, rotation: pageRot(pdfPage, item) });
+  const lines = await pageLines(pdfPage, vp);
+  const W = vp.width, H = vp.height;
+  const res = lines.map((l) => ({
+    u: l.x1 / W, v: l.y1 / H, w: (l.x2 - l.x1) / W, h: (l.y2 - l.y1) / H,
+    str: l.str, size: Math.round(l.size * 10) / 10, font: l.font, W, H,
+  }));
+  lineCache.set(ck, res);
+  return res;
+}
+
+// ページの中の横書きの文字を、行ごとにまとめて返す（座標は vp の画面座標）
+async function pageLines(pdfPage, vp) {
   const tc = await pdfPage.getTextContent();
   const runs = [];
   for (const it of tc.items) {
@@ -1032,7 +1075,7 @@ async function textLines(item) {
     const style = tc.styles[it.fontName] || {};
     const fam = `${style.fontFamily || ''} ${it.fontName || ''}`.toLowerCase();
     const font = /mono|courier/.test(fam) ? 'mono' : /serif|mincho|times|roman|明朝/.test(fam) && !/sans/.test(fam) ? 'serif' : 'sans';
-    runs.push({ x1, y1, x2, y2, str: it.str, size, font });
+    runs.push({ x1, y1, x2, y2, str: it.str, size, font, fontName: it.fontName, base: f });
   }
   // 同じ高さに並んでいて間が近い断片は、1行にまとめる
   runs.sort((p, q) => (Math.abs(p.y1 - q.y1) > p.size * 0.3 ? p.y1 - q.y1 : p.x1 - q.x1));
@@ -1048,13 +1091,7 @@ async function textLines(item) {
       last.size = Math.max(last.size, r.size);
     } else lines.push({ ...r });
   }
-  const W = vp.width, H = vp.height;
-  const res = lines.map((l) => ({
-    u: l.x1 / W, v: l.y1 / H, w: (l.x2 - l.x1) / W, h: (l.y2 - l.y1) / H,
-    str: l.str, size: Math.round(l.size * 10) / 10, font: l.font, W, H,
-  }));
-  lineCache.set(ck, res);
-  return res;
+  return lines;
 }
 
 function lineAt(lines, u, v) {
@@ -1064,6 +1101,7 @@ function lineAt(lines, u, v) {
 
 async function retextAt(u, v) {
   const item = curItem();
+  if (item.flowOf) return say('ブロック編集のページは「ブロック」ツール（B）で、段落をそのまま直せます');
   const lines = await textLines(item);
   const line = lineAt(lines, u, v);
   if (!line) {
@@ -1105,18 +1143,1270 @@ overlay.addEventListener('pointermove', async (evt) => {
 });
 overlay.addEventListener('pointerleave', () => overlay.querySelector('.retext-hover')?.remove());
 
+/* ---------- ブロック編集（段落・画像ごとに直す・並べ替える） ---------- */
+// ページを「ブロック」（段落の文字、または画像）の並びに置き換える。
+// ブロックは上から順に流し込み、入りきらない分は次のページに送る（ページは自動で増える・減る）。
+// 位置・大きさはすべて pt。ブロック編集のページは { flowOf: 文書id, part: 何枚目か } を持つ
+const flowOf = (item) => (item?.flowOf ? S.flows[item.flowOf] : null);
+const blockFont = (b, px) => `${b.bold ? 700 : 400} ${px}px ${FONTS[b.font] || TEXT_FONT}`;
+const measureCtx = document.createElement('canvas').getContext('2d');
+function textW(b, s) {
+  measureCtx.font = blockFont(b, 100);
+  return (measureCtx.measureText(s).width * b.size) / 100;
+}
+// 行の頭に来てはいけない文字（句読点・閉じかっこ・小さい文字など）
+const NO_START = new Set([...'、。，．,.)）」』】〉》〕］｝!?！？・：；:;ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々']);
+const TOKEN_RE = /[^\s　-ヿ㐀-鿿豈-﫿＀-￯]+\s*|\s+|[\s\S]/gu;
+const wrapCache = new Map();
+// 段落を幅に合わせて折り返す。各行は { s: 文字, start: 段落の中での位置 }
+function wrapBlock(b) {
+  const key = `${blockFont(b, 100)}|${b.w}|${b.size}|${b.text}`;
+  const hit = wrapCache.get(key);
+  if (hit) return hit;
+  if (wrapCache.size > 3000) wrapCache.clear();
+  const width = (s) => textW(b, s);
+  const out = [];
+  let offset = 0;
+  for (const para of b.text.split('\n')) {
+    let line = '', start = offset, pos = offset;
+    for (const tok of para.match(TOKEN_RE) || []) {
+      const fits = width(line + tok.trimEnd()) <= b.w + 0.01;
+      if (!line || fits || NO_START.has(tok[0])) {
+        if (!line && !fits && tok.length > 1 && tok.trim()) {
+          // 1語で幅を超えるときは文字の途中で折る
+          for (const ch of tok) {
+            if (line && width(line + ch) > b.w) { out.push({ s: line, start }); start = pos; line = ''; }
+            line += ch;
+            pos += ch.length;
+          }
+          continue;
+        }
+        line += tok;
+      } else if (!tok.trim()) {
+        // 折り返しの位置の空白は次の行の頭に持ち越さない
+        out.push({ s: line, start });
+        line = '';
+        start = pos + tok.length;
+      } else {
+        out.push({ s: line, start });
+        line = tok;
+        start = pos;
+      }
+      pos += tok.length;
+    }
+    out.push({ s: line, start });
+    offset += para.length + 1;
+  }
+  wrapCache.set(key, out);
+  return out;
+}
+const lineX = (b, s) => (b.align === 'center' ? b.x + (b.w - textW(b, s)) / 2 : b.align === 'right' ? b.x + b.w - textW(b, s) : b.x);
+
+// ブロックをページに流し込む。戻り値はページごとの [{ b, y, h, from, to, lines }]
+function flowLayout(f) {
+  const bottom = f.H - f.m.b;
+  const parts = [[]];
+  let y = f.m.t;
+  const newPage = () => { parts.push([]); y = f.m.t; };
+  f.blocks.forEach((b, bi) => {
+    const page = () => parts[parts.length - 1];
+    if (b.breakBefore && page().length) newPage();
+    // ページの頭では前との間をあけない（文書の最初のブロックだけは元の余白を残す）
+    let gap = page().length || bi === 0 ? b.gap || 0 : 0;
+    if (b.type === 'img') {
+      if (y + gap + b.h > bottom + 0.5 && page().length) { newPage(); gap = 0; }
+      page().push({ b, y: y + gap, h: b.h });
+      y += gap + b.h;
+      return;
+    }
+    const lines = wrapBlock(b);
+    const lh = b.size * b.lh;
+    let i = 0;
+    while (i < lines.length) {
+      const y0 = y + gap;
+      let fit = Math.floor((bottom - y0 + 0.5) / lh);
+      if (fit <= 0 && page().length) { newPage(); gap = 0; continue; }
+      fit = Math.max(1, fit);
+      const n = Math.min(fit, lines.length - i);
+      page().push({ b, y: y0, h: n * lh, from: i, to: i + n, lines });
+      y = y0 + n * lh;
+      i += n;
+      gap = 0;
+      if (i < lines.length) newPage();
+    }
+  });
+  return parts;
+}
+
+const imgCache = new Map();
+function assetImg(id) {
+  if (!imgCache.has(id)) imgCache.set(id, loadImg(S.assets[id]));
+  return imgCache.get(id);
+}
+
+function drawTextFrag(ctx, fr, scale) {
+  const b = fr.b;
+  const lh = b.size * b.lh;
+  ctx.font = blockFont(b, b.size * scale);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = b.color || '#000000';
+  for (let i = fr.from; i < fr.to; i++) {
+    const s = fr.lines[i].s.replace(/\s+$/, '');
+    ctx.fillText(s, lineX(b, s) * scale, (fr.y + (i - fr.from + 0.5) * lh) * scale);
+  }
+}
+
+// 添削で変わった部分の位置（pt）。文字が消えただけのところは細い印にする
+function markRects(item) {
+  const f = flowOf(item);
+  if (!f?.marks?.length) return [];
+  const res = [];
+  for (const fr of flowLayout(f)[item.part] || []) {
+    const b = fr.b;
+    if (b.type !== 'text') continue;
+    const lh = b.size * b.lh;
+    for (const m of f.marks) {
+      if (m.bid !== b.id) continue;
+      for (let i = fr.from; i < fr.to; i++) {
+        const L = fr.lines[i];
+        const ls = L.start, le = L.start + L.s.length;
+        const x0 = lineX(b, L.s.replace(/\s+$/, ''));
+        const yTop = fr.y + (i - fr.from) * lh + (lh - b.size * 1.2) / 2;
+        if (m.start === m.end) {
+          if (m.start >= ls && m.start <= le && !(m.start === le && i + 1 < fr.to && fr.lines[i + 1].start === le)) {
+            res.push({ m, x: x0 + textW(b, L.s.slice(0, m.start - ls)) - 1, y: yTop, w: 2, h: b.size * 1.2, del: true });
+          }
+          continue;
+        }
+        const s0 = Math.max(m.start, ls), e0 = Math.min(m.end, le);
+        if (s0 >= e0) continue;
+        const x = x0 + textW(b, L.s.slice(0, s0 - ls));
+        res.push({ m, x, y: yTop, w: Math.max(2, textW(b, L.s.slice(s0 - ls, e0 - ls))), h: b.size * 1.2 });
+      }
+    }
+  }
+  return res;
+}
+const VCOLORS = ['#f59e0b', '#3b82f6', '#a855f7', '#10b981', '#ef4444', '#0ea5e9'];
+const markColor = (f, m) => f.versions?.[m.ver]?.color || VCOLORS[0];
+
+function paintMarks(ctx, item, scale) {
+  const f = flowOf(item);
+  for (const r of markRects(item)) {
+    const c = markColor(f, r.m);
+    ctx.globalAlpha = r.del ? 0.9 : 0.25;
+    ctx.fillStyle = c;
+    ctx.fillRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale);
+    ctx.globalAlpha = 1;
+    if (!r.del) ctx.fillRect(r.x * scale, (r.y + r.h - 1.2) * scale, r.w * scale, 1.2 * scale);
+  }
+}
+
+// ブロック編集のページを pdf.js のページと同じ形で扱えるようにする
+function flowPage(item, opts = {}) {
+  const f = flowOf(item);
+  const base = blankPage({ w: f.W, h: f.H });
+  return {
+    ...base,
+    render({ canvasContext: ctx, viewport }) {
+      let stop = false;
+      const promise = (async () => {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, viewport.width, viewport.height);
+        const scale = viewport.width / f.W;
+        if (opts.marks) paintMarks(ctx, item, scale);
+        for (const fr of flowLayout(f)[item.part] || []) {
+          if (fr.b.id === opts.skip) continue;
+          if (fr.b.type === 'img') {
+            const img = await assetImg(fr.b.src).catch(() => null);
+            if (stop) break;
+            if (img) ctx.drawImage(img, fr.b.x * scale, fr.y * scale, fr.b.w * scale, fr.b.h * scale);
+          } else drawTextFrag(ctx, fr, scale);
+        }
+        if (stop) {
+          const e = new Error('cancelled');
+          e.name = 'RenderingCancelledException';
+          throw e;
+        }
+      })();
+      return { promise, cancel() { stop = true; } };
+    },
+    getTextContent: async () => ({
+      items: (flowLayout(f)[item.part] || []).filter((fr) => fr.b.type === 'text')
+        .map((fr) => ({ str: fr.lines.slice(fr.from, fr.to).map((l) => l.s).join('') })),
+    }),
+  };
+}
+
+// 流し込んだ結果に合わせて、ページの枚数を増やしたり減らしたりする
+function syncFlowPages(id) {
+  const f = S.flows[id];
+  const n = Math.max(1, flowLayout(f).length);
+  const curKey = curItem()?.key;
+  let changed = false;
+  for (let k = S.pages.length - 1; k >= 0; k--) {
+    const p = S.pages[k];
+    if (p.flowOf === id && p.part >= n) {
+      S.pages.splice(k, 1);
+      S.selected.delete(p.key);
+      changed = true;
+    }
+  }
+  for (let part = 0; part < n; part++) {
+    if (S.pages.some((p) => p.flowOf === id && p.part === part)) continue;
+    const prev = S.pages.findIndex((p) => p.flowOf === id && p.part === part - 1);
+    S.pages.splice(prev + 1, 0, { key: `${id}-p${uid++}`, flowOf: id, part, blank: { w: f.W, h: f.H }, rot: 0, anns: [] });
+    changed = true;
+  }
+  const ci = S.pages.findIndex((p) => p.key === curKey);
+  S.cur = ci >= 0 ? ci : Math.max(0, Math.min(S.cur, S.pages.length - 1));
+  for (const p of S.pages) if (p.flowOf === id) thumbCache.delete(p.key);
+  return changed;
+}
+
+let thumbTimer = 0;
+function refreshFlowThumbs(id) {
+  window.clearTimeout(thumbTimer);
+  thumbTimer = window.setTimeout(() => {
+    document.querySelectorAll('#thumbList li').forEach((li) => {
+      const item = S.pages.find((p) => p.key === li.dataset.key);
+      if (item?.flowOf === id) { thumbCache.delete(item.key); renderThumb(li, item).catch(() => {}); }
+    });
+  }, 250);
+}
+
+// 変更のあとに呼ぶ。ページ数が変わったときだけ一覧も作り直す
+async function refreshFlow(f, save = true) {
+  if (syncFlowPages(f.id)) await renderAll();
+  else await render();
+  refreshFlowThumbs(f.id);
+  renderAiPanel();
+  if (save) scheduleSave();
+}
+
+/* ----- PDFのページをブロックに分ける ----- */
+const colorDist = (a, b) => {
+  const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
+  return Math.abs((p >> 16) - (q >> 16)) + Math.abs(((p >> 8) & 255) - ((q >> 8) & 255)) + Math.abs((p & 255) - (q & 255));
+};
+const BULLET = /^([・•●○■□◆◇▶►※＊*\-–—]|\d+[.)．、]|[(（]\d+[)）]|[①-⑳])/;
+const median = (xs) => { const a = [...xs].sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
+
+async function analyzePage(item) {
+  const pdfPage = await getPage(item);
+  const R = pageRot(pdfPage, item);
+  const vp1 = pdfPage.getViewport({ scale: 1, rotation: R });
+  const W = vp1.width, H = vp1.height;
+  const k = 3; // 色を拾ったり画像として切り出したりするための解像度
+  const vp = pdfPage.getViewport({ scale: k, rotation: R });
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(vp.width);
+  c.height = Math.ceil(vp.height);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+  const PW = c.width, PH = c.height;
+  const px = ctx.getImageData(0, 0, PW, PH).data;
+  const lines = item.blank ? [] : await pageLines(pdfPage, vp1);
+
+  for (const l of lines) {
+    // 行の中でいちばん濃い点の色を、その行の文字の色とみなす
+    let best = -1, col = '#000000';
+    for (let y = Math.max(0, Math.floor(l.y1 * k)); y < Math.min(PH, Math.ceil(l.y2 * k)); y++) {
+      for (let x = Math.max(0, Math.floor(l.x1 * k)); x < Math.min(PW, Math.ceil(l.x2 * k)); x++) {
+        const p = (y * PW + x) * 4;
+        const d = 765 - px[p] - px[p + 1] - px[p + 2];
+        if (d > best) { best = d; col = `#${((1 << 24) | (px[p] << 16) | (px[p + 1] << 8) | px[p + 2]).toString(16).slice(1)}`; }
+      }
+    }
+    l.color = best > 600 ? '#000000' : col;
+    let name = '';
+    try { name = pdfPage.commonObjs.get(l.fontName)?.name || ''; } catch { /* 読み込まれていないフォント */ }
+    l.bold = /bold|black|heavy|semibold|demi|w[6-9]\b/i.test(name);
+  }
+
+  lines.sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+  // 同じ高さに横並びの行がある部分（表・段組み）は、文字の流し込みができないので画像にする
+  for (const l of lines) {
+    l.side = lines.some((o) => o !== l
+      && Math.min(l.y2, o.y2) - Math.max(l.y1, o.y1) > 0.5 * Math.min(l.y2 - l.y1, o.y2 - o.y1)
+      && (o.x2 < l.x1 - 1 || o.x1 > l.x2 + 1));
+  }
+  const groups = [];
+  for (const l of lines) {
+    const g = groups[groups.length - 1];
+    const last = g?.lines[g.lines.length - 1];
+    const ok = g && !l.side && !g.side && l.font === last.font && l.bold === last.bold
+      && Math.abs(l.size - last.size) <= last.size * 0.12 && colorDist(l.color, last.color) < 90
+      && l.y1 - last.y2 < last.size * 0.9 && l.y1 >= last.y1 + last.size * 0.5
+      && l.x1 < g.x2 && l.x2 > g.x1;
+    if (ok) {
+      g.lines.push(l);
+      g.x1 = Math.min(g.x1, l.x1);
+      g.x2 = Math.max(g.x2, l.x2);
+      g.y2 = Math.max(g.y2, l.y2);
+    } else groups.push({ lines: [l], x1: l.x1, x2: l.x2, y1: l.y1, y2: l.y2, side: l.side });
+  }
+  const flat = lines.filter((l) => !l.side);
+  const cl = flat.length ? Math.min(...flat.map((l) => l.x1)) : W * 0.1;
+  const cr = flat.length ? Math.max(...flat.map((l) => l.x2)) : W * 0.9;
+  const cc = (cl + cr) / 2;
+
+  // 文字の囲み以外に描かれているもの（図・罫線・写真）を行ごとに数える
+  const mask = new Uint8Array(PW * PH);
+  for (const l of lines) {
+    for (let y = Math.max(0, Math.floor((l.y1 - 1) * k)); y < Math.min(PH, Math.ceil((l.y2 + 1) * k)); y++) {
+      mask.fill(1, y * PW + Math.max(0, Math.floor((l.x1 - 1.5) * k)), y * PW + Math.min(PW, Math.ceil((l.x2 + 1.5) * k)));
+    }
+  }
+  const rowCnt = new Uint32Array(PH), rowMin = new Int32Array(PH).fill(PW), rowMax = new Int32Array(PH).fill(-1);
+  for (let y = 0; y < PH; y++) {
+    for (let x = 0; x < PW; x++) {
+      const i = y * PW + x;
+      if (mask[i]) continue;
+      const p = i * 4;
+      if (px[p] < 232 || px[p + 1] < 232 || px[p + 2] < 232) {
+        rowCnt[y]++;
+        if (x < rowMin[y]) rowMin[y] = x;
+        if (x > rowMax[y]) rowMax[y] = x;
+      }
+    }
+  }
+  // 文字の段落の横に図などが多くあるときは、その段落も画像にする
+  for (const g of groups) {
+    let n = 0;
+    for (let y = Math.floor(g.y1 * k); y < Math.min(PH, Math.ceil(g.y2 * k)); y++) n += rowCnt[y];
+    const area = (g.y2 - g.y1) * k * (cr - cl + 1) * k;
+    if (g.side || n > area * 0.08) g.complex = true;
+  }
+  const regions = [];
+  const clearRows = () => {
+    for (const g of groups) {
+      if (g.complex) continue;
+      for (let y = Math.max(0, Math.floor(g.y1 * k)); y < Math.min(PH, Math.ceil(g.y2 * k)); y++) rowCnt[y] = 0;
+    }
+  };
+  clearRows();
+  let seg = null;
+  const gapRows = 4 * k;
+  for (let y = 0; y <= PH; y++) {
+    const ink = y < PH && rowCnt[y] > 1;
+    if (ink) {
+      if (seg && y - seg.y2 <= gapRows) { seg.y2 = y + 1; seg.x1 = Math.min(seg.x1, rowMin[y]); seg.x2 = Math.max(seg.x2, rowMax[y] + 1); }
+      else { if (seg) regions.push(seg); seg = { y1: y, y2: y + 1, x1: rowMin[y], x2: rowMax[y] + 1 }; }
+    }
+  }
+  if (seg) regions.push(seg);
+  let regs = regions.map((r) => ({ y1: r.y1 / k, y2: r.y2 / k, x1: r.x1 / k, x2: r.x2 / k }))
+    .filter((r) => r.y2 - r.y1 > 0.6 || r.x2 - r.x1 > 3);
+  for (const g of groups) if (g.complex) regs.push({ y1: g.y1, y2: g.y2, x1: g.x1, x2: g.x2, groups: [g] });
+  // 重なる部分をまとめ、重なった段落も取り込む
+  for (let again = true; again;) {
+    again = false;
+    regs.sort((a, b) => a.y1 - b.y1);
+    const merged = [];
+    for (const r of regs) {
+      const m = merged[merged.length - 1];
+      if (m && r.y1 <= m.y2 + 1) {
+        m.y2 = Math.max(m.y2, r.y2); m.x1 = Math.min(m.x1, r.x1); m.x2 = Math.max(m.x2, r.x2);
+      } else merged.push({ ...r });
+    }
+    regs = merged;
+    for (const g of groups) {
+      if (g.complex) continue;
+      if (regs.some((r) => g.y1 < r.y2 - 0.5 && g.y2 > r.y1 + 0.5)) {
+        g.complex = true;
+        regs.push({ y1: g.y1, y2: g.y2, x1: g.x1, x2: g.x2 });
+        again = true;
+      }
+    }
+  }
+
+  const blocks = [];
+  for (const r of regs) {
+    const x1 = Math.max(0, r.x1 - 2), x2 = Math.min(W, r.x2 + 2);
+    const y1 = Math.max(0, r.y1 - 2), y2 = Math.min(H, r.y2 + 2);
+    const cc2 = document.createElement('canvas');
+    cc2.width = Math.max(1, Math.round((x2 - x1) * k));
+    cc2.height = Math.max(1, Math.round((y2 - y1) * k));
+    cc2.getContext('2d').drawImage(c, Math.round(x1 * k), Math.round(y1 * k), cc2.width, cc2.height, 0, 0, cc2.width, cc2.height);
+    let url = cc2.toDataURL('image/png');
+    if (url.length > 1.5e6) url = cc2.toDataURL('image/jpeg', 0.88);
+    const src = `img${uid++}`;
+    S.assets[src] = url;
+    blocks.push({ id: `b${uid++}`, type: 'img', src, x: x1, w: x2 - x1, h: y2 - y1, top: y1, bottom: y2 });
+  }
+
+  const join = (a, b) => (/[A-Za-z0-9,.;:!?)'"]$/.test(a) && /^[A-Za-z0-9("']/.test(b) ? `${a} ${b}` : a + b);
+  for (const g of groups) {
+    if (g.complex) continue;
+    const base = g.lines.map((l) => l.base);
+    const pitch = g.lines.length > 1 ? median(base.slice(1).map((v, i) => v - base[i])) : 0;
+    const size = median(g.lines.map((l) => l.size));
+    const lh = pitch ? Math.max(1.05, Math.min(2.6, pitch / size)) : 1.5;
+    // 行の終わりが早い・箇条書き・字下げのところで段落を分ける
+    const pieces = [[g.lines[0]]];
+    for (let i = 1; i < g.lines.length; i++) {
+      const prev = g.lines[i - 1], l = g.lines[i];
+      const hard = prev.x2 < g.x2 - prev.size * 1.5 || BULLET.test(l.str.trim()) || l.x1 > g.x1 + l.size * 0.8;
+      if (hard) pieces.push([l]);
+      else pieces[pieces.length - 1].push(l);
+    }
+    for (const ls of pieces) {
+      const first = ls[0];
+      let x = Math.min(...ls.map((l) => l.x1));
+      if (ls.length > 1) x = Math.min(...ls.slice(1).map((l) => l.x1));
+      let text = ls.map((l) => l.str.trim()).reduce((a, b) => join(a, b));
+      if (ls.length > 1 && first.x1 > x + size * 0.6 && /^[^\x00-\x7f]/.test(text)) text = `　${text}`;
+      const b = { id: `b${uid++}`, type: 'text', text, size: Math.round(size * 10) / 10, font: first.font, bold: first.bold, color: first.color, lh, align: 'left' };
+      const centered = ls.every((l) => Math.abs((l.x1 + l.x2) / 2 - cc) < 4) && Math.min(...ls.map((l) => l.x1)) > cl + size * 2;
+      const right = ls.every((l) => Math.abs(l.x2 - cr) < 3) && Math.min(...ls.map((l) => l.x1)) > cc;
+      if (centered || right) { b.align = centered ? 'center' : 'right'; b.x = cl; b.w = cr - cl; }
+      else { b.x = x; b.w = cr - x; }
+      // 画面のフォントのほうが幅が広いとき、元の行が余計に折り返さないよう枠を少し広げる
+      const need = Math.max(...ls.map((l) => textW(b, l.str.trim()))) + 1;
+      if (b.w < need) b.w = Math.min(need, W - 4 - b.x);
+      b.top = (first.base - size * 0.35) - (lh * size) / 2;
+      b.bottom = b.top + wrapBlock(b).length * lh * size;
+      blocks.push(b);
+    }
+  }
+  blocks.sort((a, b) => a.top - b.top);
+  return { W, H, blocks, cl, cr };
+}
+
+// indices のページをブロック編集にする。同じ大きさで続くページは1つの流れにまとめる
+async function convertToFlow(indices) {
+  closeEditor(true);
+  indices = indices.filter((i) => !S.pages[i].flowOf).sort((a, b) => a - b);
+  if (!indices.length) return;
+  setSaved('ブロックに分けています…');
+  const results = [];
+  for (const i of indices) results.push({ i, item: S.pages[i], r: await analyzePage(S.pages[i]) });
+  commit();
+  const chains = [];
+  for (const x of results) {
+    const c = chains[chains.length - 1];
+    const prev = c?.[c.length - 1];
+    if (prev && prev.i + 1 === x.i && Math.abs(prev.r.W - x.r.W) < 1 && Math.abs(prev.r.H - x.r.H) < 1) c.push(x);
+    else chains.push([x]);
+  }
+  const curKey = curItem().key;
+  let newCur = null;
+  for (const chain of chains) {
+    const { W, H } = chain[0].r;
+    const all = chain.flatMap((x) => x.r.blocks);
+    const tops = chain.filter((x) => x.r.blocks.length).map((x) => x.r.blocks[0].top);
+    const bots = chain.filter((x) => x.r.blocks.length).map((x) => H - Math.max(...x.r.blocks.map((b) => b.bottom)));
+    const clamp = (v) => Math.max(18, Math.min(H * 0.3, v));
+    const m = { t: clamp(tops.length ? Math.min(...tops) : 56), b: clamp(bots.length ? Math.min(...bots) : 56) };
+    const cls = chain.filter((x) => x.r.blocks.length);
+    const left = cls.length ? Math.min(...cls.map((x) => x.r.cl)) : 56;
+    const right = cls.length ? Math.max(...cls.map((x) => x.r.cr)) : W - 56;
+    const f = { id: `f${uid++}`, W, H, m, left, right, blocks: [], marks: [], versions: [], src: chain.map((x) => structuredClone(x.item)) };
+    chain.forEach((x, pi) => {
+      let prevBottom = m.t;
+      x.r.blocks.forEach((b, j) => {
+        b.gap = Math.max(0, Math.min(H / 2, b.top - prevBottom));
+        if (j === 0 && pi > 0) {
+          b.gap = 0;
+          // 前のページの下が大きく空いていたら、元どおりページを分ける
+          const pb = chain[pi - 1].r.blocks;
+          const free = pb.length ? H - m.b - Math.max(...pb.map((q) => q.bottom)) : H;
+          if (free > H * 0.25) b.breakBefore = true;
+        }
+        prevBottom = b.bottom;
+        delete b.top;
+        delete b.bottom;
+        f.blocks.push(b);
+      });
+    });
+    if (!all.length) f.blocks = [];
+    // 画面のフォントで少し長くなって、元より1ページ増えてしまうときは、下の余白を少し詰める
+    while (flowLayout(f).length > chain.length && f.m.b > 4) f.m.b -= 1;
+    S.flows[f.id] = f;
+    // 元のページを取り除き、その場所にブロック編集のページを入れる
+    const at = S.pages.indexOf(chain[0].item);
+    const keys = new Set(chain.map((x) => x.item.key));
+    S.pages = S.pages.filter((p) => !keys.has(p.key));
+    S.pages.splice(at, 0, { key: `${f.id}-p${uid++}`, flowOf: f.id, part: 0, blank: { w: W, h: H }, rot: 0, anns: [] });
+    if (keys.has(curKey)) newCur = f.id;
+    syncFlowPages(f.id);
+    // 元のページの書き込みは、同じ番目のページに残す
+    chain.forEach((x, pi) => {
+      const p = S.pages.find((q) => q.flowOf === f.id && q.part === pi);
+      if (p) p.anns = x.item.anns;
+    });
+  }
+  if (newCur) S.cur = S.pages.findIndex((p) => p.flowOf === newCur);
+  else S.cur = Math.max(0, S.pages.findIndex((p) => p.key === curKey));
+  S.selAnn = null;
+  await renderAll();
+  scheduleSave();
+  setSaved('');
+  say('ブロック編集にしました。ダブルクリックで直す・左の ⋮⋮ をドラッグで並べ替え');
+}
+
+async function revertFlow(id) {
+  const f = S.flows[id];
+  if (!f) return;
+  if (flowEd) await closeFlowEditor(false);
+  commit();
+  const at = S.pages.findIndex((p) => p.flowOf === id);
+  S.pages = S.pages.filter((p) => p.flowOf !== id);
+  S.pages.splice(at, 0, ...structuredClone(f.src));
+  delete S.flows[id];
+  S.selBlock = null;
+  S.cur = Math.max(0, Math.min(at, S.pages.length - 1));
+  closeMarkPop();
+  await renderAll();
+  scheduleSave();
+  say('ブロック編集をやめて、元のページに戻しました（⌘Z / Ctrl+Z でブロック編集に戻せます）');
+}
+
+async function deleteFlowPage(i) {
+  const item = S.pages[i];
+  const f = flowOf(item);
+  if (flowEd) await closeFlowEditor(true);
+  commit();
+  const ids = new Set((flowLayout(f)[item.part] || []).map((fr) => fr.b.id));
+  f.blocks = f.blocks.filter((b) => !ids.has(b.id));
+  f.marks = (f.marks || []).filter((m) => !ids.has(m.bid));
+  if (!f.blocks.length && S.pages.some((p) => p.flowOf !== f.id)) {
+    S.pages = S.pages.filter((p) => p.flowOf !== f.id);
+    delete S.flows[f.id];
+    S.cur = Math.max(0, Math.min(i, S.pages.length - 1));
+  } else syncFlowPages(f.id);
+  await renderAll();
+  scheduleSave();
+  say(`${i + 1}ページ目のブロックを削除（⌘Z / Ctrl+Z で元に戻せます）`);
+}
+
+/* ----- ブロックの操作 ----- */
+const selectedBlock = () => {
+  const f = flowOf(curItem());
+  return f && S.selBlock ? f.blocks.find((b) => b.id === S.selBlock) : null;
+};
+
+function newTextBlock(f, ref) {
+  const t = ref?.type === 'text' ? ref : [...f.blocks].reverse().find((b) => b.type === 'text');
+  const left = f.left ?? 56, right = f.right ?? f.W - 56;
+  return {
+    id: `b${uid++}`, type: 'text', text: '', size: t?.size || 12, font: t?.font || 'sans', bold: false,
+    color: t?.color || '#1c2024', lh: t?.lh || 1.6, align: 'left',
+    x: t && t.align === 'left' ? t.x : left, w: t && t.align === 'left' ? t.w : right - left, gap: ref ? Math.min(12, (t?.size || 12) * 0.5) : 0,
+  };
+}
+
+async function addBlockAfter(id) {
+  const f = flowOf(curItem());
+  if (!f) return;
+  if (flowEd) await closeFlowEditor(true);
+  const i = id ? f.blocks.findIndex((b) => b.id === id) : f.blocks.length - 1;
+  const ref = f.blocks[i];
+  const b = newTextBlock(f, ref);
+  const before = histState();
+  f.blocks.splice(i + 1, 0, b);
+  syncFlowPages(f.id);
+  // 何も書かずに閉じたら、足したブロックは消える（そのときは記録も残さない）
+  await openFlowEditor(b.id, { before, isNew: true });
+}
+
+async function deleteBlock(id) {
+  const f = flowOf(curItem());
+  if (!f) return;
+  commit();
+  f.blocks = f.blocks.filter((b) => b.id !== id);
+  f.marks = (f.marks || []).filter((m) => m.bid !== id);
+  if (S.selBlock === id) S.selBlock = null;
+  closeMarkPop();
+  await refreshFlow(f);
+}
+
+async function duplicateBlock(id) {
+  const f = flowOf(curItem());
+  const i = f?.blocks.findIndex((b) => b.id === id);
+  if (!f || i < 0) return;
+  commit();
+  const copy = { ...structuredClone(f.blocks[i]), id: `b${uid++}`, breakBefore: false };
+  f.blocks.splice(i + 1, 0, copy);
+  S.selBlock = copy.id;
+  await refreshFlow(f);
+}
+
+async function moveBlockTo(id, to) {
+  const f = flowOf(curItem());
+  const from = f?.blocks.findIndex((b) => b.id === id);
+  if (!f || from < 0) return;
+  if (from < to) to--;
+  to = Math.max(0, Math.min(f.blocks.length - 1, to));
+  if (to === from) return render();
+  commit();
+  const [b] = f.blocks.splice(from, 1);
+  f.blocks.splice(to, 0, b);
+  // 動かしたブロックが、前に入れたページ区切りを持っていかないようにする
+  b.breakBefore = false;
+  S.selBlock = id;
+  // 動かした先のページを表示する
+  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === b));
+  syncFlowPages(f.id);
+  const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
+  if (pi >= 0) S.cur = pi;
+  await refreshFlow(f);
+}
+const moveBlockBy = (id, d) => {
+  const f = flowOf(curItem());
+  const i = f?.blocks.findIndex((b) => b.id === id);
+  if (i == null || i < 0) return;
+  if (i + d < 0 || i + d >= f.blocks.length) return;
+  moveBlockTo(id, d < 0 ? i + d : i + d + 1);
+};
+
+function applyBlockProp(prop, value) {
+  const f = flowOf(curItem());
+  const b = selectedBlock();
+  if (prop === 'width' || (b.type === 'img')) return;
+  commit();
+  if (prop === 'color') b.color = value;
+  if (prop === 'size') b.size = value;
+  refreshFlow(f);
+}
+
+function syncBlockProps() {
+  const b = selectedBlock();
+  const color = b?.color || S.color;
+  document.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.color === color)));
+  $('colorPick').value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000';
+  const sel = $('sizeSelect');
+  if (b?.type === 'text') {
+    const v = String(b.size);
+    if (![...sel.options].some((o) => o.value === v)) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = `${v}pt`;
+      sel.append(o);
+    }
+    sel.value = v;
+  }
+  $('deleteAnnBtn').disabled = !b;
+  document.body.dataset.ctx = b ? (b.type === 'text' ? 'text' : 'image') : 'block';
+}
+
+// 画像・署名・はんこをブロックとして入れる
+function insertImageBlock(src, pxW, pxH, widthPt) {
+  const f = flowOf(curItem());
+  const id = `img${uid++}`;
+  S.assets[id] = src;
+  let w = Math.min(widthPt, (f.right ?? f.W - 56) - (f.left ?? 56));
+  let h = (w * pxH) / pxW;
+  const maxH = (f.H - f.m.t - f.m.b) * 0.9;
+  if (h > maxH) { h = maxH; w = (h * pxW) / pxH; }
+  commit();
+  const ref = selectedBlock();
+  const i = ref ? f.blocks.indexOf(ref) : f.blocks.length - 1;
+  const b = { id: `b${uid++}`, type: 'img', src: id, x: ref?.x ?? f.left ?? 56, w, h, gap: 8 };
+  f.blocks.splice(i + 1, 0, b);
+  S.selBlock = b.id;
+  refreshFlow(f);
+}
+
+/* ----- ブロックの画面（選ぶ・ドラッグ・直す） ----- */
+const flowLayer = $('flowLayer');
+function blockBtn(icon, title, fn) {
+  const b = iconBtn(icon, title, fn);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  return b;
+}
+function drawFlowLayer() {
+  const item = curItem();
+  const on = S.pages.length > 0 && S.tool === 'block';
+  flowLayer.hidden = !on;
+  document.body.classList.toggle('flow-on', on);
+  flowLayer.innerHTML = '';
+  if (!on) return;
+  const f = flowOf(item);
+  const z = S.zoom;
+  if (!f) {
+    const card = document.createElement('div');
+    card.className = 'flow-convert';
+    card.innerHTML = `<svg class="fc-icon"><use href="#i-blocks"/></svg>
+      <strong>このページをブロック編集にする</strong>
+      <p>段落や画像を「ブロック」に分けて、Wordのように直接書き直せるようにします。文字を足すと枠が下に広がり、入りきらない分は次のページが自動で増えます。ブロックはドラッグで入れ替えられます。</p>
+      <p class="sub">表・段組み・色のついた背景の部分は画像のブロックになります（その中の文字は直せません）。「…」メニューからいつでも元のページに戻せます。</p>
+      <div class="fc-actions"><button type="button" class="btn primary" data-act="one">このページを変換</button><button type="button" class="btn" data-act="all">全ページを変換</button></div>`;
+    card.querySelector('[data-act=one]').addEventListener('click', () => convertToFlow([S.cur]));
+    card.querySelector('[data-act=all]').addEventListener('click', () => convertToFlow(S.pages.map((_, i) => i)));
+    flowLayer.append(card);
+    syncBlockProps();
+    return;
+  }
+  const parts = flowLayout(f);
+  const frags = parts[item.part] || [];
+  for (const fr of frags) {
+    const b = fr.b;
+    const d = document.createElement('div');
+    d.className = `fblock ${b.type}`;
+    d.dataset.id = b.id;
+    const x = b.type === 'img' ? b.x : b.x - 3;
+    Object.assign(d.style, { left: `${x * z}px`, top: `${fr.y * z}px`, width: `${(b.type === 'img' ? b.w : b.w + 6) * z}px`, height: `${fr.h * z}px` });
+    if (b.id === S.selBlock) d.classList.add('sel');
+    if (flowEd?.b === b) d.classList.add('editing');
+    const first = b.type === 'img' || fr.from === 0;
+    if (!first) d.classList.add('cont');
+    const grip = document.createElement('button');
+    grip.type = 'button';
+    grip.className = 'fgrip';
+    grip.title = 'ドラッグで並べ替え';
+    grip.setAttribute('aria-label', 'ドラッグで並べ替え');
+    grip.innerHTML = '<svg><use href="#i-grip"/></svg>';
+    d.append(grip);
+    if (b.id === S.selBlock && first && flowEd?.b !== b) {
+      const bar = document.createElement('div');
+      bar.className = 'fbar';
+      if (b.type === 'text') bar.append(blockBtn('text', '直す（Enter）', () => openFlowEditor(b.id)));
+      bar.append(
+        blockBtn('up', '前へ（Alt+↑）', () => moveBlockBy(b.id, -1)),
+        blockBtn('down', '後ろへ（Alt+↓）', () => moveBlockBy(b.id, 1)),
+        blockBtn('page-plus', 'この下に段落を足す', () => addBlockAfter(b.id)),
+        blockBtn('copy', '複製（⌘D）', () => duplicateBlock(b.id)),
+        blockBtn('trash', '削除（Delete）', () => deleteBlock(b.id)),
+      );
+      if (fr.y * z < 44) bar.classList.add('below');
+      d.append(bar);
+    }
+    if (b.type === 'img' && b.id === S.selBlock) {
+      const h = document.createElement('span');
+      h.className = 'fresize';
+      h.title = 'ドラッグで大きさを変える';
+      d.append(h);
+    }
+    flowLayer.append(d);
+  }
+  for (const r of markRects(item)) {
+    const m = document.createElement('button');
+    m.type = 'button';
+    m.className = 'fmark';
+    m.dataset.mark = r.m.id;
+    m.title = 'クリックで変更前と後を見る';
+    Object.assign(m.style, { left: `${(r.x - (r.del ? 2 : 0)) * z}px`, top: `${r.y * z}px`, width: `${(r.w + (r.del ? 4 : 0)) * z}px`, height: `${r.h * z}px` });
+    flowLayer.append(m);
+  }
+  if (item.part === parts.length - 1 && !flowEd) {
+    const last = frags[frags.length - 1];
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = frags.length ? 'fadd' : 'fadd empty';
+    add.innerHTML = `<svg><use href="#i-plus"/></svg><span>${frags.length ? '段落を足す' : 'クリックして文字を入力'}</span>`;
+    const y = last ? last.y + last.h + 8 : f.m.t;
+    Object.assign(add.style, { left: `${(f.left ?? 56) * z}px`, top: `${y * z}px` });
+    add.addEventListener('click', () => addBlockAfter(last ? last.b.id : null));
+    if (y + 20 < f.H) flowLayer.append(add);
+  }
+  syncBlockProps();
+}
+
+let fdrag = null;
+let lastBlockTap = { id: null, t: 0 };
+flowLayer.addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
+  const mark = e.target.closest('.fmark');
+  if (mark) { e.preventDefault(); openMarkPop(mark.dataset.mark, mark); return; }
+  if (e.target.closest('.fbar, .flow-convert, .fadd')) return;
+  const el = e.target.closest('.fblock');
+  closeMarkPop();
+  if (!el) {
+    if (flowEd) closeFlowEditor(true);
+    else if (S.selBlock) { S.selBlock = null; drawFlowLayer(); }
+    return;
+  }
+  const f = flowOf(curItem());
+  const b = f.blocks.find((x) => x.id === el.dataset.id);
+  e.preventDefault();
+  if (e.target.closest('.fresize')) {
+    flowLayer.setPointerCapture(e.pointerId);
+    fdrag = { kind: 'resize', b, f, x0: e.clientX, w0: b.w, ratio: b.h / b.w, before: histState() };
+    return;
+  }
+  if (e.target.closest('.fgrip')) {
+    flowLayer.setPointerCapture(e.pointerId);
+    S.selBlock = b.id;
+    fdrag = { kind: 'move', b, f, el, y0: e.clientY, moved: false };
+    el.classList.add('dragging');
+    return;
+  }
+  // 選んであるブロックをもう一度押す・ダブルクリックで直す
+  const dbl = lastBlockTap.id === b.id && e.timeStamp - lastBlockTap.t < 450;
+  lastBlockTap = { id: b.id, t: e.timeStamp };
+  if (b.type === 'text' && (dbl || S.selBlock === b.id)) { openFlowEditor(b.id); return; }
+  if (flowEd) closeFlowEditor(true);
+  S.selBlock = b.id;
+  drawFlowLayer();
+  // そのままドラッグしても並べ替えられるようにする
+  flowLayer.setPointerCapture(e.pointerId);
+  fdrag = { kind: 'move', b, f, el: flowLayer.querySelector(`.fblock[data-id="${b.id}"]`), y0: e.clientY, moved: false, soft: true };
+});
+flowLayer.addEventListener('pointermove', (e) => {
+  if (!fdrag) return;
+  const z = S.zoom;
+  if (fdrag.kind === 'resize') {
+    const { b, f } = fdrag;
+    const w = Math.max(16, Math.min(f.W - b.x - 4, fdrag.w0 + (e.clientX - fdrag.x0) / z));
+    b.w = w;
+    b.h = w * fdrag.ratio;
+    fdrag.moved = true;
+    syncFlowPages(f.id);
+    render();
+    return;
+  }
+  const dy = e.clientY - fdrag.y0;
+  if (fdrag.soft && !fdrag.moved && Math.abs(dy) < 6) return;
+  fdrag.moved = true;
+  fdrag.el?.classList.add('dragging');
+  if (fdrag.el) fdrag.el.style.transform = `translateY(${dy}px)`;
+  // 落とす場所を線で示す
+  const r = flowLayer.getBoundingClientRect();
+  const y = (e.clientY - r.top) / z;
+  const frags = (flowLayout(fdrag.f)[curItem().part] || []).filter((fr) => fr.b !== fdrag.b);
+  let target = null, lineY = 0;
+  for (const fr of frags) {
+    if (y < fr.y + fr.h / 2) { target = fr.b; lineY = fr.y - 3; break; }
+  }
+  const lastFr = frags[frags.length - 1];
+  if (!target && lastFr) lineY = lastFr.y + lastFr.h + 3;
+  fdrag.target = target;
+  fdrag.after = !target && lastFr ? lastFr.b : null;
+  let line = flowLayer.querySelector('.fdrop');
+  if (!line) { line = document.createElement('div'); line.className = 'fdrop'; flowLayer.append(line); }
+  line.style.top = `${lineY * z}px`;
+});
+async function endFlowDrag() {
+  const d = fdrag;
+  fdrag = null;
+  if (!d) return;
+  if (d.kind === 'resize') {
+    if (d.moved) { hist.undo.push(d.before); hist.redo = []; updateHistButtons(); }
+    await refreshFlow(d.f);
+    return;
+  }
+  if (!d.moved) { drawFlowLayer(); return; }
+  const blocks = d.f.blocks;
+  if (d.target) await moveBlockTo(d.b.id, blocks.indexOf(d.target));
+  else if (d.after) await moveBlockTo(d.b.id, blocks.indexOf(d.after) + 1);
+  else drawFlowLayer();
+}
+flowLayer.addEventListener('pointerup', endFlowDrag);
+flowLayer.addEventListener('pointercancel', () => { fdrag = null; drawFlowLayer(); });
+
+// 段落を直す：その場に入力欄を重ね、打つたびに枠の高さとページの流れを直す
+const flowEditor = $('flowEditor');
+let flowEd = null;
+async function openFlowEditor(id, opts = {}) {
+  const item = curItem();
+  const f = flowOf(item);
+  const b = f?.blocks.find((x) => x.id === id);
+  if (!b || b.type !== 'text') return;
+  if (flowEd) await closeFlowEditor(true);
+  // 段落の始まりのページで直す
+  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === b && fr.from === 0));
+  const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
+  if (pi >= 0) S.cur = pi;
+  flowEd = { b, f, before: opts.before || histState(), orig: opts.isNew ? null : b.text };
+  S.selBlock = b.id;
+  closeMarkPop();
+  flowEditor.value = b.text;
+  flowEditor.hidden = false;
+  await render();
+  flowEditor.focus();
+  const n = flowEditor.value.length;
+  flowEditor.setSelectionRange(n, n);
+}
+function placeFlowEditor() {
+  const { b, f } = flowEd;
+  const fr = (flowLayout(f)[curItem().part] || []).find((x) => x.b === b && x.from === 0);
+  if (!fr) { flowEditor.style.visibility = 'hidden'; return; }
+  const z = S.zoom;
+  Object.assign(flowEditor.style, {
+    visibility: 'visible',
+    left: `${b.x * z}px`, top: `${fr.y * z}px`, width: `${b.w * z + 1}px`,
+    font: blockFont(b, b.size * z), lineHeight: String(b.lh), color: b.color || '#000', textAlign: b.align || 'left',
+  });
+  flowEditor.style.height = 'auto';
+  flowEditor.style.height = `${Math.max(flowEditor.scrollHeight, b.size * b.lh * z)}px`;
+}
+let flowInputTimer = 0;
+flowEditor.addEventListener('input', () => {
+  if (!flowEd) return;
+  const { b, f } = flowEd;
+  b.text = flowEditor.value;
+  // 手で直した段落の添削の印は、位置がずれるので外す
+  if (f.marks?.some((m) => m.bid === b.id)) f.marks = f.marks.filter((m) => m.bid !== b.id);
+  placeFlowEditor();
+  window.clearTimeout(flowInputTimer);
+  flowInputTimer = window.setTimeout(async () => {
+    if (!flowEd) return;
+    if (syncFlowPages(f.id)) await renderAll();
+    else await render();
+    refreshFlowThumbs(f.id);
+  }, 60);
+});
+async function closeFlowEditor(save = true) {
+  if (!flowEd) return;
+  const { b, f, before, orig } = flowEd;
+  flowEd = null;
+  window.clearTimeout(flowInputTimer);
+  flowEditor.hidden = true;
+  b.text = save ? flowEditor.value.replace(/\s+$/, '') : orig ?? '';
+  if (!b.text.trim()) {
+    // 空になった段落は消す
+    f.blocks = f.blocks.filter((x) => x !== b);
+    f.marks = (f.marks || []).filter((m) => m.bid !== b.id);
+    if (S.selBlock === b.id) S.selBlock = null;
+  }
+  if (b.text !== orig && !(orig === null && !b.text.trim())) {
+    hist.undo.push(before);
+    if (hist.undo.length > 100) hist.undo.shift();
+    hist.redo = [];
+    updateHistButtons();
+  }
+  if (S.flows[f.id]) await refreshFlow(f);
+}
+flowEditor.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  const mod = e.metaKey || e.ctrlKey;
+  if (e.key === 'Escape' || (mod && e.key === 'Enter')) { e.preventDefault(); closeFlowEditor(true); }
+  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); closeFlowEditor(true).then(exportPdf); }
+});
+flowEditor.addEventListener('blur', () => { if (flowEd) closeFlowEditor(true); });
+
+/* ----- AIで添削（Claude） ----- */
+const AI_MODES = {
+  proofread: '誤字・表現の添削',
+  structure: '構成の見直し',
+  concise: '簡潔に',
+  polite: 'ていねいに',
+};
+const markPop = $('markPop');
+let popMark = null;
+function findMark(id) {
+  for (const f of Object.values(S.flows)) {
+    const m = f.marks?.find((x) => x.id === id);
+    if (m) return { f, m };
+  }
+  return null;
+}
+function openMarkPop(id, anchor) {
+  const hit = findMark(id);
+  if (!hit) return;
+  const { f, m } = hit;
+  popMark = id;
+  const v = f.versions?.[m.ver];
+  markPop.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'mp-head';
+  head.innerHTML = '<span class="mp-dot"></span><span class="mp-ver"></span>';
+  head.querySelector('.mp-dot').style.background = markColor(f, m);
+  head.querySelector('.mp-ver').textContent = `${v ? `第${m.ver}版・${v.label}` : '添削'}`;
+  const diff = document.createElement('div');
+  diff.className = 'mp-diff';
+  const del = document.createElement('del');
+  del.textContent = m.before || '（なし）';
+  const ins = document.createElement('ins');
+  ins.textContent = m.after || '（削除）';
+  diff.append(del, document.createTextNode(' → '), ins);
+  const reason = document.createElement('p');
+  reason.className = 'mp-reason';
+  reason.textContent = m.reason || '';
+  const acts = document.createElement('div');
+  acts.className = 'mp-actions';
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'btn small';
+  back.textContent = '元に戻す';
+  back.addEventListener('click', () => rejectMark(id));
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'btn small primary';
+  ok.textContent = 'OK（印を消す）';
+  ok.addEventListener('click', () => acceptMark(id));
+  acts.append(back, ok);
+  markPop.append(head, diff, reason, acts);
+  markPop.hidden = false;
+  const wrap = $('pageWrap').getBoundingClientRect();
+  const r = anchor.getBoundingClientRect();
+  const left = Math.max(4, Math.min(r.left - wrap.left, wrap.width - 300));
+  markPop.style.left = `${left}px`;
+  markPop.style.top = `${r.bottom - wrap.top + 8}px`;
+}
+function closeMarkPop() {
+  popMark = null;
+  if (markPop) markPop.hidden = true;
+}
+// 文字を置き換えて、同じ段落のほかの印の位置をずらす
+function replaceRange(f, b, start, end, text) {
+  b.text = b.text.slice(0, start) + text + b.text.slice(end);
+  const delta = text.length - (end - start);
+  f.marks = f.marks.filter((m) => m.bid !== b.id || m.end <= start || m.start >= end || (m.start === m.end && m.start === start));
+  for (const m of f.marks) {
+    if (m.bid !== b.id) continue;
+    if (m.start >= end && !(m.start === start && m.end === start)) { m.start += delta; m.end += delta; }
+  }
+}
+async function rejectMark(id) {
+  const hit = findMark(id);
+  if (!hit) return;
+  const { f, m } = hit;
+  const b = f.blocks.find((x) => x.id === m.bid);
+  commit();
+  f.marks = f.marks.filter((x) => x !== m);
+  if (b) replaceRange(f, b, m.start, m.end, m.before);
+  closeMarkPop();
+  await refreshFlow(f);
+}
+async function acceptMark(id) {
+  const hit = findMark(id);
+  if (!hit) return;
+  commit();
+  hit.f.marks = hit.f.marks.filter((x) => x !== hit.m);
+  closeMarkPop();
+  await refreshFlow(hit.f);
+}
+
+const aiPanel = $('aiPanel');
+function openAiPanel() {
+  if (!S.pages.length) return say('先にPDFを開いてください');
+  aiPanel.hidden = false;
+  document.body.classList.add('ai-open');
+  setTool('block');
+  renderAiPanel();
+}
+function closeAiPanel() {
+  aiPanel.hidden = true;
+  document.body.classList.remove('ai-open');
+}
+const snapTexts = (f) => Object.fromEntries(f.blocks.filter((b) => b.type === 'text').map((b) => [b.id, b.text]));
+function renderAiPanel() {
+  if (!aiPanel || aiPanel.hidden) return;
+  const f = flowOf(curItem());
+  const vl = $('aiVersions');
+  const cl = $('aiChanges');
+  vl.innerHTML = '';
+  cl.innerHTML = '';
+  $('aiEmpty').hidden = !!f?.versions?.length;
+  if (!f) {
+    $('aiEmpty').textContent = '添削すると、ここに版の履歴と変更点が並びます。このページは添削の前にブロック編集に変わります。';
+    $('aiBulk').hidden = true;
+    return;
+  }
+  $('aiEmpty').textContent = '添削すると、ここに版の履歴と変更点が並びます。';
+  (f.versions || []).forEach((v, n) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ai-ver';
+    if (n === f.curVer) btn.classList.add('cur');
+    const t = new Date(v.time);
+    btn.innerHTML = '<span class="mp-dot"></span><span class="v-name"></span><span class="v-time"></span>';
+    btn.querySelector('.mp-dot').style.background = n ? v.color : '#9ca3af';
+    btn.querySelector('.v-name').textContent = n ? `第${n}版・${v.label}` : '原文';
+    btn.querySelector('.v-time').textContent = `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+    btn.title = n === f.curVer ? '今表示している版' : 'この版に切り替える';
+    btn.addEventListener('click', () => restoreVersion(f.id, n));
+    li.append(btn);
+    if (v.summary) {
+      const p = document.createElement('p');
+      p.className = 'v-summary';
+      p.textContent = v.summary;
+      li.append(p);
+    }
+    vl.append(li);
+  });
+  const marks = f.marks || [];
+  $('aiBulk').hidden = !marks.length;
+  $('aiChangeCount').textContent = marks.length ? `（${marks.length}件）` : '';
+  for (const m of marks) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'ai-change';
+    card.style.setProperty('--c', markColor(f, m));
+    const d = document.createElement('div');
+    d.className = 'mp-diff';
+    const del = document.createElement('del');
+    del.textContent = m.before || '（なし）';
+    const ins = document.createElement('ins');
+    ins.textContent = m.after || '（削除）';
+    d.append(del, document.createTextNode(' → '), ins);
+    const r = document.createElement('p');
+    r.textContent = m.reason || '';
+    card.append(d, r);
+    card.addEventListener('click', () => showMark(f, m));
+    cl.append(card);
+  }
+}
+async function showMark(f, m) {
+  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b.id === m.bid));
+  const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
+  if (pi >= 0 && pi !== S.cur) { S.cur = pi; await render(); }
+  const el = flowLayer.querySelector(`.fmark[data-mark="${m.id}"]`);
+  if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); window.setTimeout(() => openMarkPop(m.id, el), 250); }
+}
+async function restoreVersion(id, n) {
+  const f = S.flows[id];
+  const v = f?.versions?.[n];
+  if (!v || n === f.curVer) return;
+  if (flowEd) await closeFlowEditor(true);
+  commit();
+  for (const b of f.blocks) if (b.type === 'text' && b.id in v.texts) b.text = v.texts[b.id];
+  if (v.order) {
+    const pos = new Map(v.order.map((x, i) => [x, i]));
+    const inV = f.blocks.filter((b) => pos.has(b.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
+    let k = 0;
+    f.blocks = f.blocks.map((b) => (pos.has(b.id) ? inV[k++] : b));
+  }
+  f.marks = structuredClone(v.marks || []);
+  f.curVer = n;
+  closeMarkPop();
+  await refreshFlow(f);
+  say(n ? `第${n}版に切り替えました` : '原文に戻しました（版の履歴は残っています）');
+}
+
+async function runAi() {
+  if (!S.pages.length) return;
+  if (flowEd) await closeFlowEditor(true);
+  if (!flowOf(curItem())) await convertToFlow([S.cur]);
+  const f = flowOf(curItem());
+  if (!f) return;
+  const scope = $('aiScope').value;
+  const onPage = new Set((flowLayout(f)[curItem().part] || []).map((fr) => fr.b.id));
+  const targets = f.blocks.filter((b) => b.type === 'text' && b.text.trim() && (scope === 'all' || onPage.has(b.id)));
+  if (!targets.length) return say('添削できる文字のブロックがありません');
+  const mode = document.querySelector('input[name="aiMode"]:checked')?.value || 'proofread';
+  const btn = $('aiRunBtn');
+  btn.disabled = true;
+  $('aiStatus').textContent = 'Claude が読んでいます…（長い文章だと1分ほどかかります）';
+  $('aiStatus').className = 'ai-status busy';
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    const pass = localStorage.getItem('mekuru.aiPass');
+    if (pass) headers['X-Mekuru-Pass'] = pass;
+    const res = await fetch('./api/proofread', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mode, note: $('aiNote').value.trim(), blocks: targets.map((b) => ({ id: b.id, text: b.text })) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      const p = window.prompt('添削の合言葉を入れてください（公開先で設定したもの）');
+      if (p) { localStorage.setItem('mekuru.aiPass', p); $('aiStatus').textContent = 'もう一度「添削する」を押してください'; }
+      else $('aiStatus').textContent = '合言葉が必要です';
+      return;
+    }
+    if (!res.ok) throw new Error(data.message || `エラー（${res.status}）`);
+    applyAiResult(f, mode, data, targets);
+    $('aiStatus').textContent = data.summary ? '' : '添削しました';
+    $('aiStatus').className = 'ai-status';
+  } catch (err) {
+    console.error(err);
+    $('aiStatus').textContent = err.message === 'Failed to fetch' ? 'つながりませんでした。ネットにつながっているか確かめてください' : err.message;
+    $('aiStatus').className = 'ai-status error';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function applyAiResult(f, mode, data, targets) {
+  commit();
+  if (!f.versions?.length) {
+    f.versions = [{ label: '原文', time: Date.now(), texts: snapTexts(f), order: f.blocks.map((b) => b.id), marks: [] }];
+    f.curVer = 0;
+  }
+  // 前の版の印は残す（版ごとに色を変えて見分けられるようにする）
+  f.marks = f.marks || [];
+  const ver = f.versions.length;
+  let n = 0;
+  for (const e of data.edits || []) {
+    const b = f.blocks.find((x) => x.id === e.id && x.type === 'text');
+    if (!b) continue;
+    let cursor = 0;
+    for (const ch of e.changes || []) {
+      const before = String(ch.before ?? ''), after = String(ch.after ?? '');
+      if (!before || before === after) continue;
+      let at = b.text.indexOf(before, cursor);
+      if (at < 0) at = b.text.indexOf(before);
+      if (at < 0) continue;
+      replaceRange(f, b, at, at + before.length, after);
+      f.marks.push({ id: `m${uid++}`, bid: b.id, start: at, end: at + after.length, before, after, reason: String(ch.reason || ''), ver });
+      cursor = at + after.length;
+      n++;
+    }
+  }
+  let moved = false;
+  if (Array.isArray(data.order) && data.order.length) {
+    // 並べ替えは、添削した範囲のブロックの中だけで行う
+    const ids = new Set(targets.map((b) => b.id));
+    const order = data.order.filter((x) => ids.has(x));
+    const rest = targets.map((b) => b.id).filter((x) => !order.includes(x));
+    const pos = new Map([...order, ...rest].map((x, i) => [x, i]));
+    const sorted = f.blocks.filter((b) => pos.has(b.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
+    let k = 0;
+    const next = f.blocks.map((b) => (pos.has(b.id) ? sorted[k++] : b));
+    moved = next.some((b, i) => b !== f.blocks[i]);
+    f.blocks = next;
+  }
+  f.versions.push({
+    label: AI_MODES[mode] || '添削', time: Date.now(), color: VCOLORS[(ver - 1) % VCOLORS.length],
+    summary: [data.summary, moved ? '段落の順番を入れ替えました。' : ''].filter(Boolean).join(' '),
+    texts: snapTexts(f), order: f.blocks.map((b) => b.id), marks: structuredClone(f.marks),
+  });
+  f.curVer = ver;
+  refreshFlow(f);
+  say(n || moved ? `第${ver}版：${n}か所を直しました${moved ? '（段落の順番も変更）' : ''}。色のついた所を押すと、変更前と理由が見られます` : '直すところは見つかりませんでした');
+}
+
+// 書き出し：段落は高解像度の画像にして、画像ブロックはそのまま置く
+async function drawFlowPdf(out, page, item, embedImage) {
+  const f = flowOf(item);
+  for (const fr of flowLayout(f)[item.part] || []) {
+    const b = fr.b;
+    if (b.type === 'img') {
+      const img = await embedImage(S.assets[b.src]);
+      page.drawImage(img, { x: b.x, y: f.H - fr.y - b.h, width: b.w, height: b.h });
+      continue;
+    }
+    const k = 4, extra = 24;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil((b.w + extra) * k);
+    c.height = Math.ceil(fr.h * k);
+    const ctx = c.getContext('2d');
+    ctx.scale(k, k);
+    ctx.translate(-b.x, -fr.y);
+    drawTextFrag(ctx, fr, 1);
+    const png = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+    const img = await out.embedPng(new Uint8Array(await png.arrayBuffer()));
+    page.drawImage(img, { x: b.x, y: f.H - fr.y - fr.h, width: c.width / k, height: c.height / k });
+  }
+}
+
 /* ---------- ツールと設定 ---------- */
 function setTool(name) {
   closeEditor(true);
+  if (name !== 'block') {
+    if (flowEd) closeFlowEditor(true);
+    S.selBlock = null;
+    closeMarkPop();
+  }
   S.tool = name;
   if (S.colors[name]) S.color = S.colors[name];
   document.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === name)));
   if (name !== 'select') S.selAnn = null;
   drawOverlay();
+  drawFlowLayer();
 }
 
 // 選択中の書き込みがあればそれに、なければ次に描くものに効かせる
 function applyProp(prop, value) {
+  if (S.tool === 'block' && selectedBlock()) return applyBlockProp(prop, value);
   S[prop] = value;
   if (prop === 'color' && S.colors[S.tool]) S.colors[S.tool] = value;
   const a = S.selAnn && findAnn(S.selAnn);
@@ -1131,6 +2421,7 @@ function applyProp(prop, value) {
 }
 
 function syncProps() {
+  if (S.tool === 'block') return syncBlockProps();
   const a = S.selAnn && findAnn(S.selAnn);
   const color = a?.color || S.color;
   const width = a?.width || S.width;
@@ -1200,6 +2491,7 @@ async function buildPdf(indices) {
   const embedImage = async (src) => {
     if (!images.has(src)) {
       const bytes = await (await fetch(src)).arrayBuffer();
+      if (!src.startsWith('data:image/png') && !/^data:image\/jpe?g/.test(src)) throw new Error('対応していない画像です');
       images.set(src, src.startsWith('data:image/png') ? await out.embedPng(bytes) : await out.embedJpg(bytes));
     }
     return images.get(src);
@@ -1224,6 +2516,7 @@ async function buildPdf(indices) {
     const map = pageMapper(box, R);
     // 画面上の幅・高さ（回転後, pt）
     const [DW, DH] = R % 180 ? [box.height, box.width] : [box.width, box.height];
+    if (item.flowOf && flowOf(item)) await drawFlowPdf(out, page, item, embedImage);
     const line = (p, q, c, w) => page.drawLine({
       start: { x: p[0], y: p[1] }, end: { x: q[0], y: q[1] }, thickness: w, color: c, lineCap: LineCapStyle.Round,
     });
@@ -1273,15 +2566,18 @@ async function buildPdf(indices) {
 async function exportPdf() {
   if (!S.pages.length) return say('先にPDFを開いてください');
   closeEditor(true);
+  if (flowEd) await closeFlowEditor(true);
   try {
     setSaved('書き出し中…');
     const bytes = await buildPdf(S.pages.map((_, i) => i));
     download(new Blob([bytes], { type: 'application/pdf' }), `${baseName()}-edited.pdf`);
     setSaved('書き出しました');
+    return true;
   } catch (err) {
     console.error(err);
     say(`書き出しに失敗しました: ${err.message}`);
     setSaved('');
+    return false;
   }
 }
 
@@ -1344,6 +2640,7 @@ async function normalizeImage(file) {
 function insertImage(src, pxW, pxH, widthPt) {
   if (!S.pages.length) return say('先にPDFを開いてください');
   closeEditor(true);
+  if (S.tool === 'block' && flowOf(curItem())) return insertImageBlock(src, pxW, pxH, widthPt);
   const pageWpt = view.W / S.zoom, pageHpt = view.H / S.zoom;
   let wPt = Math.min(widthPt, pageWpt * 0.8);
   let hPt = (wPt * pxH) / pxW;
@@ -1577,7 +2874,50 @@ on('exportBtn', 'click', exportPdf);
 on('extractBtn', 'click', needDoc(extractPdf));
 on('saveAnnBtn', 'click', saveAnns);
 on('loadAnnBtn', 'click', needDoc(() => $('annInput').click()));
-on('closeBtn', 'click', closeDoc);
+on('closeBtn', 'click', goHome);
+on('homeBtn', 'click', (e) => { e.preventDefault(); goHome(); });
+on('convertFlowBtn', 'click', needDoc(() => { setTool('block'); convertToFlow([S.cur]); }));
+on('revertFlowBtn', 'click', needDoc(() => revertFlow(curItem().flowOf)));
+on('aiBtn', 'click', () => (aiPanel.hidden ? openAiPanel() : closeAiPanel()));
+on('aiClose', 'click', closeAiPanel);
+on('aiRunBtn', 'click', runAi);
+on('aiAcceptAll', 'click', async () => {
+  const f = flowOf(curItem());
+  if (!f?.marks?.length) return;
+  commit();
+  f.marks = [];
+  closeMarkPop();
+  await refreshFlow(f);
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!markPop.hidden && !markPop.contains(e.target) && !e.target.closest('.fmark, .ai-change')) closeMarkPop();
+});
+
+// 最初の画面に戻る。書き込みなどがあれば、保存するか先に聞く
+const hasWork = () => hist.undo.length > 0 || Object.keys(S.flows).length > 0 || S.pages.some((p) => p.anns.length);
+async function goHome() {
+  if (!S.pages.length) return;
+  closeEditor(true);
+  if (flowEd) await closeFlowEditor(true);
+  if (!hasWork()) { await leaveToTop(); return; }
+  $('leaveDialog').showModal();
+}
+async function leaveToTop() {
+  $('leaveDialog').close();
+  closeAiPanel();
+  await closeDoc();
+  setTool('select');
+  window.scrollTo(0, 0);
+}
+on('leaveCancel', 'click', () => $('leaveDialog').close());
+on('leaveDiscard', 'click', leaveToTop);
+on('leaveSave', 'click', async () => {
+  $('leaveSave').disabled = true;
+  const ok = await exportPdf();
+  $('leaveSave').disabled = false;
+  if (ok) leaveToTop();
+  else $('leaveDialog').close();
+});
 on('blankPageBtn', 'click', needDoc(addBlankPage));
 on('dupPageBtn', 'click', needDoc(() => duplicatePage(S.cur)));
 on('imageBtn', 'click', needDoc(() => $('imgInput').click()));
@@ -1654,7 +2994,7 @@ document.querySelectorAll('.swatch').forEach((b) => b.addEventListener('click', 
 on('colorPick', 'change', (e) => applyProp('color', e.target.value));
 document.querySelectorAll('[data-width]').forEach((b) => b.addEventListener('click', () => applyProp('width', Number(b.dataset.width))));
 on('sizeSelect', 'change', (e) => applyProp('size', Number(e.target.value)));
-on('deleteAnnBtn', 'click', deleteSelectedAnn);
+on('deleteAnnBtn', 'click', () => (S.tool === 'block' && S.selBlock ? deleteBlock(S.selBlock) : deleteSelectedAnn()));
 on('clearAnnBtn', 'click', () => {
   if (!S.pages.length || !curItem().anns.length) return;
   commit();
@@ -1691,6 +3031,15 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === 'o') { e.preventDefault(); $('openInput').click(); return; }
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isComposing) return;
+  if (k === 'escape' && !markPop.hidden) { closeMarkPop(); return; }
+  if (S.tool === 'block' && S.selBlock && selectedBlock()) {
+    const b = selectedBlock();
+    if (k === 'enter' && b.type === 'text') { e.preventDefault(); openFlowEditor(b.id); return; }
+    if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteBlock(b.id); return; }
+    if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) { e.preventDefault(); moveBlockBy(b.id, k === 'arrowup' ? -1 : 1); return; }
+    if (mod && k === 'd') { e.preventDefault(); duplicateBlock(b.id); return; }
+    if (k === 'escape') { S.selBlock = null; drawFlowLayer(); return; }
+  }
   if (mod && k === 'c') { if (copyAnn()) e.preventDefault(); return; }
   if (mod && k === 'x') { if (copyAnn()) { e.preventDefault(); deleteSelectedAnn(); } return; }
   if (mod && k === 'v') { if (clip) { e.preventDefault(); pasteAnn(); } return; }
@@ -1771,3 +3120,5 @@ updateHistButtons();
 restore()
   .then((ok) => (ok ? renderAll() : render()))
   .catch((err) => { console.error(err); render(); });
+// 動作確認用（?debug のときだけ）
+if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock };

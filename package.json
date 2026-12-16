@@ -1,1 +1,12 @@
-{"name": "mekuru_pdf-editor", "private": true, "type": "module", "version": "0.1.0", "scripts": {"start": "node server.mjs"}}
+{
+  "name": "mekuru_pdf-editor",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
+  }
+}

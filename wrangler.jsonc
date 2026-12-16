@@ -4,8 +4,13 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "mekuru-pdf-editor",
   "compatibility_date": "2026-12-01",
-  // 組み立ては無し。public の画面ファイル（index.html・app.mjs・styles.css）をそのまま配る
+  "compatibility_flags": ["nodejs_compat"],
+  // /api/proofread（AI添削）だけ Worker で受ける。鍵は `npx wrangler secret put ANTHROPIC_API_KEY` で入れる
+  "main": "src/worker.mjs",
+  // 画面は組み立て無し。public の画面ファイル（index.html・app.mjs・styles.css）をそのまま配る
   "assets": {
-    "directory": "./public"
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   }
 }

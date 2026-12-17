@@ -30,6 +30,12 @@ npm start
 
 ブロック編集のページは書き出すときに作り直すので、元の文字データは残らない（文字は高解像度の画像として入る）。AI添削を使ったときだけ、選んだ範囲の文字が Anthropic の Claude（`claude-opus-5-5`）に送られる。
 
+## サンプルPDF
+
+`samples/sample-ohanashikai-kikakusho.pdf` は画面説明・動作確認用の架空の企画書（A4・3ページ）。字間を空けた見出し、帯や線つきの見出し、明朝の本文、表（合計行つき）、箇条書き・番号付きリストが入っている。ページ番号はMEKURUで付けて見せるために入れていない。
+
+元は同じフォルダの HTML で、`npm i @fontsource/noto-sans-jp @fontsource/noto-serif-jp` したフォルダに置いて Chromium で A4 に印刷（背景も印刷）すると作り直せる。
+
 ## 公開（Cloudflare Workers）
 
 portfolio・tunagu と同じアカウントの別 Worker として、`public/` をそのまま配る（組み立ては無し）。設定は `wrangler.jsonc`。

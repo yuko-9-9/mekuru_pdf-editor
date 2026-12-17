@@ -186,6 +186,8 @@ async function applyHist(from, to) {
   S.selected = new Set(st.selected);
   S.selAnn = null;
   updateHistButtons();
+  // ブロック編集にする前まで戻したときは、すぐまた変換しないようにブロック編集を抜ける
+  if (S.tool === 'block' && S.pages.some((p) => !p.flowOf)) setTool('select');
   await renderAll();
   scheduleSave();
 }
@@ -783,6 +785,11 @@ function drawOverlay() {
   }
   if (gesture?.preview) overlay.append(gesture.preview);
   syncProps();
+  // ブロック編集中は、重ねた画像などはブロックの画面に描く
+  if (stack && S.tool === 'block' && !drawOverlay.q) {
+    drawOverlay.q = true;
+    queueMicrotask(() => { drawOverlay.q = false; drawFlowLayer(); });
+  }
 }
 
 function drawSelection(g, a, W, H) {
@@ -1935,7 +1942,10 @@ async function convertToFlow(indices) {
   if (!indices.length) return;
   setSaved('ブロックに分けています…');
   const results = [];
-  for (const i of indices) results.push({ i, item: S.pages[i], r: await analyzePage(S.pages[i]) });
+  for (const i of indices) {
+    if (indices.length > 1) setSaved(`ブロックに分けています… ${results.length + 1} / ${indices.length}`);
+    results.push({ i, item: S.pages[i], r: await analyzePage(S.pages[i]) });
+  }
   commit();
   const chains = [];
   for (const x of results) {
@@ -2012,6 +2022,7 @@ async function revertFlow(id) {
   if (!f) return;
   if (flowEd) await closeFlowEditor(false);
   commit();
+  if (S.tool === 'block') setTool('select');
   const at = S.pages.findIndex((p) => p.flowOf === id);
   S.pages = S.pages.filter((p) => p.flowOf !== id);
   S.pages.splice(at, 0, ...structuredClone(f.src));
@@ -2352,6 +2363,436 @@ function insertImageBlock(src, pxW, pxH, widthPt) {
   refreshFlow(f);
 }
 
+
+/* ----- 表（帯の下地の罫線から、行・列・マスを読み取る） ----- */
+const gridCache = new Map(); // 下地の画像 id -> 行とマス（pt）。null は表ではない
+const gridWait = new Set();
+function gridOf(b) {
+  if (b.type !== 'band' || !b.texts) return null;
+  const key = `${b.bg}:${b.w}`;
+  if (gridCache.has(key)) return gridCache.get(key);
+  if (!gridWait.has(key)) {
+    gridWait.add(key);
+    readGrid(b).then((g) => { gridCache.set(key, g); gridWait.delete(key); if (g) drawFlowLayer(); }, () => { gridCache.set(key, null); gridWait.delete(key); });
+  }
+  return null;
+}
+async function bandPixels(id) {
+  const img = await assetImg(id);
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  return { img, c, data: ctx.getImageData(0, 0, c.width, c.height).data, PW: c.width, PH: c.height };
+}
+async function readGrid(b) {
+  const { data, PW, PH } = await bandPixels(b.bg);
+  const s = PW / b.w;
+  const dk = (x, y) => { const i = (y * PW + x) * 4; return data[i] + data[i + 1] + data[i + 2] < 680; };
+  const minRun = Math.max(30 * s, PW * 0.12);
+  // 横の罫線：暗い点が長く続く行
+  const hl = [];
+  for (let y = 0; y < PH; y++) {
+    let best = [0, -1], st = -1;
+    for (let x = 0; x <= PW; x++) {
+      if (x < PW && dk(x, y)) { if (st < 0) st = x; } else if (st >= 0) { if (x - st > best[1] - best[0]) best = [st, x]; st = -1; }
+    }
+    if (best[1] - best[0] < minRun) continue;
+    const last = hl[hl.length - 1];
+    if (last && last.y1 === y - 1) { last.y1 = y; last.xa = Math.min(last.xa, best[0]); last.xb = Math.max(last.xb, best[1]); }
+    else hl.push({ y0: y, y1: y, xa: best[0], xb: best[1] });
+  }
+  if (hl.length < 2) return null;
+  const rows = [];
+  for (let i = 0; i + 1 < hl.length; i++) {
+    const A = hl[i], B = hl[i + 1];
+    const ya = A.y1 + 1, yb = B.y0 - 1, h = yb - ya + 1;
+    if (h < 6 * s) continue;
+    const xa = Math.max(A.xa, B.xa), xb = Math.min(A.xb, B.xb);
+    if (xb - xa < minRun) continue;
+    // 縦の罫線：マスの高さのほとんどが暗い列
+    const vl = [];
+    for (let x = Math.max(0, xa - 1); x <= Math.min(PW - 1, xb); x++) {
+      let n = 0;
+      for (let y = ya; y <= yb; y++) if (dk(x, y)) n++;
+      if (n < h * 0.9) continue;
+      const last = vl[vl.length - 1];
+      if (last && last.x1 === x - 1) last.x1 = x; else vl.push({ x0: x, x1: x });
+    }
+    if (!vl.length || vl.length > 40) continue;
+    // 外側の縦線がない表は、横線の端をマスの端にする
+    if (vl[0].x0 > xa + 4 * s) vl.unshift({ x0: xa - 1, x1: xa - 1 });
+    if (vl[vl.length - 1].x1 < xb - 4 * s) vl.push({ x0: xb, x1: xb });
+    const cells = [];
+    for (let j = 0; j + 1 < vl.length; j++) {
+      const x0 = vl[j].x1 + 1, x1 = vl[j + 1].x0 - 1;
+      if (x1 - x0 >= 8 * s) cells.push({ x0: x0 / s, x1: (x1 + 1) / s, r0: vl[j + 1].x0 / s, r1: (vl[j + 1].x1 + 1) / s });
+    }
+    if (!cells.length) continue;
+    rows.push({ top: ya / s, bot: (yb + 1) / s, lb0: B.y0 / s, lb1: (B.y1 + 1) / s, cells });
+  }
+  return rows.length ? { s, rows } : null;
+}
+// 文字（またはマス）がある行とマス
+function cellAt(g, x, y) {
+  const ri = g.rows.findIndex((r) => y >= r.top - 1 && y <= r.bot + 1);
+  if (ri < 0) return null;
+  const ci = g.rows[ri].cells.findIndex((c) => x >= c.x0 - 1 && x <= c.x1 + 1);
+  return ci < 0 ? null : { ri, ci, row: g.rows[ri], cell: g.rows[ri].cells[ci] };
+}
+const cellOfText = (b, t) => { const g = gridOf(b); return g && t ? cellAt(g, t.x + 1, t.y0 + textH0(t) / 2) : null; };
+// 伸ばした分も入れた、画面での y（帯の中, pt）
+function bandShiftAt(L, y) { let d = 0; for (const c of L.cuts) if (c.y < y - 0.01) d += c.d; return d; }
+// まだ文字の場所がない、空のマス
+function emptyCells(b) {
+  const g = gridOf(b);
+  if (!g) return [];
+  const out = [];
+  g.rows.forEach((row, ri) => row.cells.forEach((cell, ci) => {
+    const has = b.texts.some((t) => { const cy = t.y0 + textH0(t) / 2; return cy >= row.top - 1 && cy <= row.bot + 1 && t.x + 1 >= cell.x0 - 1 && t.x + 1 <= cell.x1 + 1; });
+    if (!has) out.push({ ri, ci, row, cell });
+  }));
+  return out;
+}
+let selCell = null; // { bid, ri, ci }：選んだ空のマス
+function newCellText(b, row, cell) {
+  const near = b.texts.filter((t) => { const cy = t.y0 + textH0(t) / 2; return cy >= row.top - 1 && cy <= row.bot + 1; });
+  const ref = near.find((t) => !t.bold) || near[0] || b.texts.find((t) => !t.bold) || b.texts[0] || { size: 10.5, font: 'sans', color: '#1c2024', lh: 1.5 };
+  const size = ref.size, lh = Math.min(ref.lh || 1.5, 1.6);
+  const pad = Math.min(4, (cell.x1 - cell.x0) * 0.1);
+  const y0 = Math.max(row.top + 0.5, (row.top + row.bot) / 2 - (size * lh) / 2);
+  return {
+    id: `t${uid++}`, text: '', orig: '', size, font: ref.font || 'sans', bold: false, color: ref.color || '#1c2024', lh, align: 'left',
+    x: cell.x0 + pad, w: cell.x1 - cell.x0 - pad * 2, y0, n0: 1, boxes: [], cut: Math.min(row.bot - 0.3, y0 + size * lh),
+  };
+}
+async function typeInCell(b, ri, ci) {
+  const g = gridOf(b);
+  const row = g?.rows[ri], cell = row?.cells[ci];
+  if (!cell) return;
+  const before = histState();
+  const t = newCellText(b, row, cell);
+  b.texts.push(t);
+  selCell = null;
+  selText = t.id;
+  await openFlowEditor(t.id, { before, isNew: true });
+}
+// 画像を縦（行）・横（列）につなぎ直す。segs は [元の画像, 始まり px, 終わり px, 描く長さ px]
+async function stitch(id, segs, vertical) {
+  const { img } = await bandPixels(id);
+  const total = segs.reduce((n, sg) => n + sg[3], 0);
+  const c = document.createElement('canvas');
+  c.width = vertical ? img.width : total;
+  c.height = vertical ? total : img.height;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = !vertical;
+  let at = 0;
+  for (const [src, a, z, len] of segs) {
+    if (z - a > 0 && len > 0) {
+      if (vertical) ctx.drawImage(src, 0, a, src.width, z - a, 0, at, src.width, len);
+      else ctx.drawImage(src, a, 0, z - a, src.height, at, 0, len, src.height);
+    }
+    at += len;
+  }
+  let url = c.toDataURL('image/png');
+  if (url.length > 1.5e6) url = c.toDataURL('image/jpeg', 0.9);
+  const nid = `img${uid++}`;
+  S.assets[nid] = url;
+  return nid;
+}
+async function tableOp(op, bid, ri, ci) {
+  const f = flowOf(curItem());
+  const b = f?.blocks.find((x) => x.id === bid);
+  const g = b && gridOf(b);
+  const row = g?.rows[ri], cell = row?.cells[ci];
+  if (!cell) return;
+  if (flowEd) await closeFlowEditor(true);
+  const s = g.s;
+  const bgImg = await assetImg(b.bg), srcImg = await assetImg(b.src);
+  const PW = bgImg.width, PH = bgImg.height;
+  const px = (v) => Math.round(v * s);
+  const shiftY = (t, dy) => { t.y0 += dy; if (t.cut != null) t.cut += dy; t.boxes = (t.boxes || []).map((q) => ({ ...q, y: q.y + dy })); };
+  const shiftX = (t, dx) => { t.x += dx; t.boxes = (t.boxes || []).map((q) => ({ ...q, x: q.x + dx })); };
+  const cyOf = (t) => t.y0 + textH0(t) / 2;
+  if ((op === 'delRow' && g.rows.length === 1) || (op === 'delCol' && row.cells.length === 1)) return deleteBlock(b.id);
+  commit();
+  let msg = '';
+  if (op === 'rowAbove' || op === 'rowBelow' || op === 'delRow') {
+    const r0 = px(row.top), r1 = px(row.lb1); // マスの中と、その下の罫線
+    if (op === 'delRow') {
+      const gone = new Set(b.texts.filter((t) => cyOf(t) >= row.top - 0.5 && cyOf(t) < row.lb1).map((t) => t.id));
+      b.texts = b.texts.filter((t) => !gone.has(t.id));
+      f.marks = (f.marks || []).filter((m) => !gone.has(m.bid));
+      const dy = -(r1 - r0) / s;
+      for (const t of b.texts) if (cyOf(t) >= row.lb1) shiftY(t, dy);
+      b.bg = await stitch(b.bg, [[bgImg, 0, r0, r0], [bgImg, r1, PH, PH - r1]], true);
+      b.src = await stitch(b.src, [[srcImg, 0, r0, r0], [srcImg, r1, PH, PH - r1]], true);
+      b.h += dy;
+      msg = '行を削除しました';
+    } else {
+      const at = op === 'rowBelow' ? r1 : r0;
+      const dy = (r1 - r0) / s;
+      for (const t of b.texts) if (cyOf(t) >= at / s) shiftY(t, dy);
+      b.bg = await stitch(b.bg, [[bgImg, 0, at, at], [bgImg, r0, r1, r1 - r0], [bgImg, at, PH, PH - at]], true);
+      b.src = await stitch(b.src, [[srcImg, 0, at, at], [bgImg, r0, r1, r1 - r0], [srcImg, at, PH, PH - at]], true);
+      b.h += dy;
+      msg = op === 'rowBelow' ? '下に行を足しました' : '上に行を足しました';
+    }
+  } else {
+    const c0 = px(cell.x0), c1 = px(cell.x1), l0 = px(cell.r0), l1 = px(cell.r1); // マスの中・右の罫線
+    const inCol = (t) => t.x + 1 >= cell.x0 - 1 && t.x + 1 < cell.r0;
+    if (op === 'delCol') {
+      const gone = new Set(b.texts.filter(inCol).map((t) => t.id));
+      b.texts = b.texts.filter((t) => !gone.has(t.id));
+      f.marks = (f.marks || []).filter((m) => !gone.has(m.bid));
+      const dx = -(l1 - c0) / s;
+      for (const t of b.texts) if (t.x >= cell.r1 - 1) shiftX(t, dx);
+      b.bg = await stitch(b.bg, [[bgImg, 0, c0, c0], [bgImg, l1, PW, PW - l1]], false);
+      b.src = await stitch(b.src, [[srcImg, 0, c0, c0], [srcImg, l1, PW, PW - l1]], false);
+      // 表の幅が狭くなった分、真ん中に寄せ直す
+      const shrink = (l1 - c0);
+      const half = Math.round(shrink / 2);
+      b.bg = await stitch(b.bg, [[await assetImg(b.bg), 0, 1, half], [await assetImg(b.bg), 0, PW - shrink, PW - shrink], [await assetImg(b.bg), PW - shrink - 1, PW - shrink, shrink - half]], false);
+      b.src = await stitch(b.src, [[await assetImg(b.src), 0, 1, half], [await assetImg(b.src), 0, PW - shrink, PW - shrink], [await assetImg(b.src), PW - shrink - 1, PW - shrink, shrink - half]], false);
+      for (const t of b.texts) shiftX(t, half / s);
+      msg = '列を削除しました';
+    } else {
+      // 列を足すときは、表の幅はそのままで、選んだ列を半分ずつに分ける
+      const wI = c1 - c0, lw = l1 - l0;
+      const h1 = Math.max(4, Math.floor((wI - lw) / 2)), h2 = Math.max(4, wI - lw - h1);
+      const right = op === 'colRight';
+      const keepW = right ? h1 : h2;
+      const segs = (img) => right
+        ? [[img, 0, c0, c0], [img, c0, c1, h1], [img, l0, l1, lw], [bgImg, c0, c1, h2], [img, l0, PW, PW - l0]]
+        : [[img, 0, c0, c0], [bgImg, c0, c1, h1], [img, l0, l1, lw], [img, c0, c1, h2], [img, l0, PW, PW - l0]];
+      for (const t of b.texts) {
+        if (!inCol(t)) continue;
+        const k = keepW / wI;
+        const base = right ? c0 / s : (c0 + h1 + lw) / s;
+        t.x = base + (t.x - cell.x0) * k;
+        t.w = Math.max(8, t.w * k);
+        t.boxes = [];
+        t.restyled = true;
+      }
+      b.bg = await stitch(b.bg, segs(bgImg), false);
+      b.src = await stitch(b.src, segs(srcImg), false);
+      msg = right ? '右に列を足しました' : '左に列を足しました';
+    }
+  }
+  b.plain = false;
+  tblOpen = null;
+  S.selBlock = b.id;
+  await refreshFlow(f);
+  say(`${msg}（⌘Z で元に戻せます）`);
+}
+let tblOpen = null;
+function tablePop(b, c) {
+  const pop = document.createElement('div');
+  pop.className = 'fpop';
+  pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const row = (label, ...items) => {
+    const r = document.createElement('div');
+    r.className = 'fpop-row';
+    const l = document.createElement('span');
+    l.textContent = label;
+    r.append(l, ...items);
+    pop.append(r);
+  };
+  const chip = (text, op) => {
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = op.startsWith('del') ? 'chip danger' : 'chip';
+    x.textContent = text;
+    x.addEventListener('click', (e) => { e.stopPropagation(); tableOp(op, b.id, c.ri, c.ci); });
+    return x;
+  };
+  row('行', chip('上に追加', 'rowAbove'), chip('下に追加', 'rowBelow'), chip('削除', 'delRow'));
+  row('列', chip('左に追加', 'colLeft'), chip('右に追加', 'colRight'), chip('削除', 'delCol'));
+  const n = document.createElement('p');
+  n.className = 'fpop-note';
+  n.textContent = '空のマスはダブルクリックで入力できます';
+  pop.append(n);
+  return pop;
+}
+
+/* ----- ページの上に重ねる画像・署名・はんこ（本文の流れとは別に、好きな位置へ） ----- */
+function insertFloat(src, pxW, pxH, widthPt) {
+  const item = curItem();
+  const f = flowOf(item);
+  const z = S.zoom;
+  let w = Math.min(widthPt, f.W * 0.8);
+  let h = (w * pxH) / pxW;
+  if (h > f.H * 0.8) { h = f.H * 0.8; w = (h * pxW) / pxH; }
+  // いま見えている所の真ん中あたりに置く
+  const area = $('pageWrap').parentElement;
+  const wr = $('pageWrap').getBoundingClientRect(), ar = area.getBoundingClientRect();
+  const cy = (ar.top + ar.height / 2 - wr.top - offY(f, item.part)) / z;
+  const n = item.anns.filter((x) => x.type === 'image').length % 5;
+  const u = w / f.W, v = h / f.H;
+  const a = {
+    id: `a${uid++}`, type: 'image', src,
+    x: Math.max(0, Math.min(1 - u, 0.5 - u / 2 + (n * 12) / f.W)),
+    y: Math.max(0, Math.min(1 - v, cy / f.H - v / 2 + (n * 12) / f.H)), w: u, h: v,
+  };
+  commit();
+  item.anns.push(a);
+  S.selAnn = a.id;
+  S.selBlock = null;
+  selRange = null;
+  drawFlowLayer();
+  refreshFlowThumbs(f.id);
+  scheduleSave();
+  say('ページの上に重ねました。ドラッグで好きな位置へ、右下の丸で大きさを変えられます');
+}
+function drawFloats(f, part, oy) {
+  const item = partItem(f, part);
+  if (!item.anns?.length) return;
+  const z = S.zoom, W = f.W * z, H = f.H * z;
+  // 文字や線などの書き込みは、ブロック編集中は見えるだけ（「選択」で動かせる）
+  const others = item.anns.filter((a) => a.type !== 'image');
+  if (others.length) {
+    const svg = el('svg', { class: 'fanns', viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+    svg.style.top = `${oy}px`;
+    for (const a of others) svg.append(annNode(a, W, H, z));
+    flowLayer.append(svg);
+  }
+  for (const a of item.anns) {
+    if (a.type !== 'image') continue;
+    const d = document.createElement('div');
+    d.className = S.selAnn === a.id ? 'ffloat sel' : 'ffloat';
+    d.dataset.ann = a.id;
+    Object.assign(d.style, { left: `${a.x * W}px`, top: `${oy + a.y * H}px`, width: `${a.w * W}px`, height: `${a.h * H}px` });
+    const img = new Image();
+    img.src = a.src;
+    img.alt = '';
+    img.draggable = false;
+    d.append(img);
+    if (S.selAnn === a.id) {
+      const bar = document.createElement('div');
+      bar.className = 'fbar';
+      bar.append(
+        blockBtn('copy', '複製', () => dupFloat(f, item, a)),
+        blockBtn('blocks', '本文の流れに入れる（ブロックにする）', () => floatToBlock(f, item, a)),
+        blockBtn('trash', '削除（Delete）', () => removeFloat(f, item, a)),
+      );
+      if (oy + a.y * H < 44) bar.classList.add('below');
+      const h = document.createElement('span');
+      h.className = 'fresize';
+      h.dataset.tip = 'ドラッグで大きさを変える';
+      d.append(bar, h);
+    } else d.dataset.tip = 'ドラッグで好きな位置へ';
+    d.addEventListener('pointerdown', (e) => floatDown(e, f, part, item, a));
+    flowLayer.append(d);
+  }
+}
+function floatDown(e, f, part, item, a) {
+  if (e.button > 0 || e.target.closest('.fbar')) return;
+  e.stopPropagation();
+  e.preventDefault();
+  if (flowEd) closeFlowEditor(true);
+  const resize = !!e.target.closest('.fresize');
+  S.selBlock = null;
+  selRange = null;
+  setCurPart(f, part);
+  const z = S.zoom, W = f.W * z, H = f.H * z;
+  const st = { x0: e.clientX, y0: e.clientY, a0: { ...a }, before: histState(), moved: false };
+  if (S.selAnn !== a.id) { S.selAnn = a.id; drawFlowLayer(); }
+  const move = (ev) => {
+    if (!st.moved && Math.hypot(ev.clientX - st.x0, ev.clientY - st.y0) < 3) return;
+    st.moved = true;
+    const du = (ev.clientX - st.x0) / W, dv = (ev.clientY - st.y0) / H;
+    if (resize) {
+      a.w = Math.max(16 / f.W, st.a0.w + du);
+      a.h = (a.w * st.a0.h) / st.a0.w;
+    } else { a.x = st.a0.x + du; a.y = st.a0.y + dv; }
+    const node = flowLayer.querySelector(`.ffloat[data-ann="${a.id}"]`);
+    if (node) Object.assign(node.style, { left: `${a.x * W}px`, top: `${offY(f, part) + a.y * H}px`, width: `${a.w * W}px`, height: `${a.h * H}px` });
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    if (st.moved) {
+      hist.undo.push(st.before);
+      hist.redo = [];
+      updateHistButtons();
+      // 縦につないだ別のページの上で離したら、そのページへ移す
+      if (!resize && stack) {
+        const cy = offY(f, part) + (a.y + a.h / 2) * H;
+        let np = part;
+        stack.tops.forEach((t, i) => { if (cy >= t - STACK_GAP / 2) np = i; });
+        const to = partItem(f, np);
+        if (np !== part && to.anns) {
+          item.anns = item.anns.filter((x) => x !== a);
+          a.y = (cy - stack.tops[np]) / H - a.h / 2;
+          to.anns.push(a);
+          setCurPart(f, np);
+        }
+      }
+      a.x = Math.max(-a.w / 2, Math.min(1 - a.w / 2, a.x));
+      a.y = Math.max(-a.h / 2, Math.min(1 - a.h / 2, a.y));
+      refreshFlowThumbs(f.id);
+      scheduleSave();
+    }
+    drawFlowLayer();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+function dupFloat(f, item, a) {
+  commit();
+  const c = { ...structuredClone(a), id: `a${uid++}`, x: Math.min(1 - a.w, a.x + 12 / f.W), y: Math.min(1 - a.h, a.y + 12 / f.H) };
+  item.anns.push(c);
+  S.selAnn = c.id;
+  drawFlowLayer();
+  refreshFlowThumbs(f.id);
+  scheduleSave();
+}
+function removeFloat(f, item, a) {
+  commit();
+  item.anns = item.anns.filter((x) => x !== a);
+  S.selAnn = null;
+  drawFlowLayer();
+  refreshFlowThumbs(f.id);
+  scheduleSave();
+}
+// 重ねた画像を、本文の流れの中のブロックにする（いちばん近い段落の後ろへ）
+async function floatToBlock(f, item, a) {
+  commit();
+  const id = `img${uid++}`;
+  S.assets[id] = a.src;
+  const y = (a.y + a.h) * f.H;
+  const frs = flowLayout(f)[item.part] || [];
+  const after = [...frs].reverse().find((fr) => fr.y < y);
+  const at = after ? f.blocks.indexOf(after.b) + 1 : frs.length ? f.blocks.indexOf(frs[0].b) : f.blocks.length;
+  const w = Math.min(a.w * f.W, (f.right ?? f.W - 56) - (f.left ?? 56));
+  const b = { id: `b${uid++}`, type: 'img', src: id, x: Math.max(0, a.x * f.W), w, h: (w * a.h * f.H) / (a.w * f.W), gap: 8 };
+  item.anns = item.anns.filter((x) => x !== a);
+  f.blocks.splice(at, 0, b);
+  S.selAnn = null;
+  S.selBlock = b.id;
+  await refreshFlow(f);
+  say('本文の流れに入れました（文字が増えると一緒に動きます）');
+}
+// 本文の中の画像ブロックを、ページの上に重ねる画像にする（同じ見た目の位置のまま）
+async function blockToFloat(f, id) {
+  const parts = flowLayout(f);
+  const part = parts.findIndex((p) => p.some((fr) => fr.b.id === id));
+  const fr = parts[part]?.find((x) => x.b.id === id);
+  const item = partItem(f, part);
+  if (!fr || !item.anns) return;
+  commit();
+  const b = fr.b;
+  item.anns.push({ id: `a${uid++}`, type: 'image', src: S.assets[b.src] || b.src, x: b.x / f.W, y: fr.y / f.H, w: b.w / f.W, h: b.h / f.H });
+  S.selAnn = item.anns[item.anns.length - 1].id;
+  f.blocks = f.blocks.filter((x) => x.id !== id);
+  S.selBlock = null;
+  await refreshFlow(f);
+  say('本文から外して、ページの上に重ねました。ドラッグで好きな位置へ');
+}
+
 /* ----- ブロックの画面（選ぶ・ドラッグ・直す） ----- */
 const flowLayer = $('flowLayer');
 function blockBtn(icon, title, fn) {
@@ -2486,6 +2927,23 @@ function scrollToPart(f, part, smooth) {
   area.scrollTo({ top: area.scrollTop + wr.top - ar.top + offY(f, part) - 12, behavior: smooth ? 'smooth' : 'auto' });
 }
 
+const autoConv = { busy: false, failed: null };
+async function autoConvert() {
+  if (autoConv.busy || autoConv.failed || S.tool !== 'block') return;
+  const idx = S.pages.map((p, i) => (p.flowOf ? -1 : i)).filter((i) => i >= 0);
+  if (!idx.length) return;
+  autoConv.busy = true;
+  try {
+    await convertToFlow(idx);
+  } catch (err) {
+    console.error(err);
+    autoConv.failed = err.message || String(err);
+    setSaved('');
+    drawFlowLayer();
+  } finally {
+    autoConv.busy = false;
+  }
+}
 function drawFlowLayer() {
   const item = curItem();
   const on = S.pages.length > 0 && S.tool === 'block';
@@ -2496,15 +2954,16 @@ function drawFlowLayer() {
   const f = flowOf(item);
   const z = S.zoom;
   if (!f) {
+    // ブロック編集を選んだら、まだのページは全部そのまま変換する
     const card = document.createElement('div');
-    card.className = 'flow-convert';
-    card.innerHTML = `<svg class="fc-icon"><use href="#i-blocks"/></svg>
-      <strong>このページをブロック編集にする</strong>
-      <p>段落や画像を「ブロック」に分けて、Wordのように直接書き直せるようにします。文字を足すと枠が下に広がり、入りきらない分は次のページが自動で増えます。ブロックはドラッグで入れ替えられます。</p>
-      <p class="sub">見た目は元のPDFのまま。表や見出しの線・背景も、中の文字と一緒に1つのブロックになり、マスの文字を増やすと枠ごと伸びます。「…」メニューからいつでも元のページに戻せます。</p>
-      <div class="fc-actions"><button type="button" class="btn primary" data-act="one">このページを変換</button><button type="button" class="btn" data-act="all">全ページを変換</button></div>`;
-    card.querySelector('[data-act=one]').addEventListener('click', () => convertToFlow([S.cur]));
-    card.querySelector('[data-act=all]').addEventListener('click', () => convertToFlow(S.pages.map((_, i) => i)));
+    card.className = 'flow-convert busy';
+    if (autoConv.failed) {
+      card.innerHTML = `<svg class="fc-icon"><use href="#i-blocks"/></svg><strong>ブロックに分けられませんでした</strong><p>${autoConv.failed}</p><div class="fc-actions"><button type="button" class="btn primary">もう一度</button></div>`;
+      card.querySelector('button').addEventListener('click', () => { autoConv.failed = null; drawFlowLayer(); });
+    } else {
+      card.innerHTML = '<span class="spinner" aria-hidden="true"></span><strong>ブロック編集の準備をしています…</strong>';
+      autoConvert();
+    }
     flowLayer.append(card);
     syncBlockProps();
     return;
@@ -2577,7 +3036,13 @@ function drawFlowLayer() {
             bar.append(ul, ol);
             if (blockRank(f, b) < Infinity) bar.append(blockBtn('section', '見出しの下までまとめて選ぶ（まとめてコピー・複製・移動）', () => selectSection(b.id)));
           }
-          const fm = blockBtn('format', '書式・間隔・改ページ', () => { fmtOpen = fmtOpen === b.id ? null : b.id; drawFlowLayer(); });
+          const tc = b.type === 'band' && (selCell?.bid === b.id ? { ri: selCell.ri, ci: selCell.ci } : (u && cellOfText(b, u)));
+          if (tc) {
+            const tb = blockBtn('table', '表：行・列の追加と削除', () => { tblOpen = tblOpen === b.id ? null : b.id; fmtOpen = null; drawFlowLayer(); });
+            tb.setAttribute('aria-pressed', String(tblOpen === b.id));
+            bar.append(tb);
+          }
+          const fm = blockBtn('format', '書式・間隔・改ページ', () => { fmtOpen = fmtOpen === b.id ? null : b.id; tblOpen = null; drawFlowLayer(); });
           fm.setAttribute('aria-pressed', String(fmtOpen === b.id));
           bar.append(fm, sep());
           bar.append(
@@ -2591,10 +3056,15 @@ function drawFlowLayer() {
             blockBtn('clipboard', 'コピー（⌘C）。貼りたい所を選んで ⌘V', () => copyBlock(b)),
             blockBtn('trash', '削除（Delete）', () => deleteBlock(b.id)),
           );
+          if (b.type === 'img') bar.insertBefore(blockBtn('float', '本文から外して、好きな位置に重ねる', () => blockToFloat(f, b.id)), bar.firstChild);
         }
         if (oy + fr.y * z < 44) bar.classList.add('below');
         d.append(bar);
         if (fmtOpen === b.id && sel.size === 1) { const fp = formatPop(f, b, selectedUnit()); if (bar.classList.contains('below')) fp.classList.add('above'); d.append(fp); }
+        if (tblOpen === b.id && sel.size === 1) {
+          const c = selCell?.bid === b.id ? { ri: selCell.ri, ci: selCell.ci } : cellOfText(b, selectedUnit());
+          if (c) { const tp = tablePop(b, c); if (bar.classList.contains('below')) tp.classList.add('above'); d.append(tp); }
+        }
       }
       if (b.type === 'img' && b.id === S.selBlock && sel.size === 1) {
         const h = document.createElement('span');
@@ -2616,9 +3086,27 @@ function drawFlowLayer() {
           });
           d.append(h);
         }
+        const L = bandLayout(b);
+        const by = fr.y - (fr.c0 || 0);
+        for (const ec of emptyCells(b)) {
+          const top = ec.row.top + bandShiftAt(L, ec.row.top);
+          if (fr.c0 != null && (top < fr.c0 - 0.5 || top >= fr.c1 - 0.5)) continue;
+          const hh = ec.row.bot - ec.row.top + bandShiftAt(L, ec.row.bot) - bandShiftAt(L, ec.row.top);
+          const h = document.createElement('div');
+          const on = selCell && selCell.bid === b.id && selCell.ri === ec.ri && selCell.ci === ec.ci && S.selBlock === b.id;
+          h.className = on ? 'ftext empty sel' : 'ftext empty';
+          h.dataset.id = b.id;
+          h.dataset.cell = `${ec.ri}:${ec.ci}`;
+          h.dataset.tip = 'ダブルクリックで入力';
+          Object.assign(h.style, {
+            left: `${(ec.cell.x0 + 1 - vx) * z}px`, top: `${(by + top + 0.5 - fr.y) * z}px`, width: `${(ec.cell.x1 - ec.cell.x0 - 2) * z}px`, height: `${(hh - 1) * z}px`,
+          });
+          d.append(h);
+        }
       }
       flowLayer.append(d);
     }
+    drawFloats(f, pi, oy);
     for (const r of markRects(partItem(f, pi))) {
       const m = document.createElement('button');
       m.type = 'button';
@@ -2657,9 +3145,29 @@ function setCurPart(f, part) {
 }
 flowLayer.addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
+  if (S.selAnn) S.selAnn = null;
   const mark = e.target.closest('.fmark');
   if (mark) { e.preventDefault(); openMarkPop(mark.dataset.mark, mark); return; }
   if (e.target.closest('.fbar, .flow-convert, .fadd')) return;
+  const ecell = e.target.closest('.ftext.empty');
+  if (ecell) {
+    const [ri, ci] = ecell.dataset.cell.split(':').map(Number);
+    const bid = ecell.dataset.id;
+    const dbl = lastBlockTap.id === ecell.dataset.cell + bid && e.timeStamp - lastBlockTap.t < 450;
+    lastBlockTap = { id: ecell.dataset.cell + bid, t: e.timeStamp };
+    const f0 = flowOf(curItem());
+    const b0 = f0?.blocks.find((x) => x.id === bid);
+    if (!b0) return;
+    const again = selCell && selCell.bid === bid && selCell.ri === ri && selCell.ci === ci && S.selBlock === bid;
+    if (dbl || again) { e.preventDefault(); typeInCell(b0, ri, ci); return; }
+    if (flowEd) closeFlowEditor(true);
+    S.selBlock = bid;
+    selRange = null;
+    selCell = { bid, ri, ci };
+    selText = null;
+    drawFlowLayer();
+    return;
+  }
   const hot = e.target.closest('.ftext');
   const el = hot ? hot.closest('.fblock') : e.target.closest('.fblock');
   closeMarkPop();
@@ -2698,6 +3206,7 @@ flowLayer.addEventListener('pointerdown', (e) => {
   if (single && b.type === 'text' && (dbl || S.selBlock === b.id)) { openFlowEditor(b.id); return; }
   if (single && hot && (dbl || (S.selBlock === b.id && selText === hot.dataset.tid))) { openFlowEditor(hot.dataset.tid); return; }
   if (hot) selText = hot.dataset.tid;
+  selCell = null;
   if (flowEd) closeFlowEditor(true);
   if (!inSel || dbl) { S.selBlock = b.id; selRange = null; }
   drawFlowLayer();
@@ -2868,6 +3377,8 @@ async function closeFlowEditor(save = true) {
   window.clearTimeout(flowInputTimer);
   flowEditor.hidden = true;
   b.text = save ? flowEditor.value.replace(/\s+$/, '') : orig ?? '';
+  // 空のマスに入れかけて何も書かなかったときは、その文字の場所ごと消す
+  if (!b.text.trim() && blk.type === 'band' && orig === null) blk.texts = blk.texts.filter((x) => x !== b);
   if (!b.text.trim() && blk.type === 'text') {
     // 空になった段落は消す
     f.blocks = f.blocks.filter((x) => x !== b);
@@ -3328,6 +3839,7 @@ function setTool(name) {
   drawOverlay();
   drawFlowLayer();
   if (restack) render().then(() => { if (stack) scrollToPart(flowOf(curItem()), curItem().part); });
+  else if (name === 'block') autoConvert();
 }
 
 // 選択中の書き込みがあればそれに、なければ次に描くものに効かせる
@@ -3705,7 +4217,7 @@ async function normalizeImage(file) {
 function insertImage(src, pxW, pxH, widthPt) {
   if (!S.pages.length) return say('先にPDFを開いてください');
   closeEditor(true);
-  if (S.tool === 'block' && flowOf(curItem())) return insertImageBlock(src, pxW, pxH, widthPt);
+  if (S.tool === 'block' && flowOf(curItem())) return insertFloat(src, pxW, pxH, widthPt);
   const pageWpt = view.W / S.zoom, pageHpt = view.H / S.zoom;
   let wPt = Math.min(widthPt, pageWpt * 0.8);
   let hPt = (wPt * pxH) / pxW;
@@ -4079,6 +4591,17 @@ $('guideDialog').addEventListener('click', (e) => { if (e.target === $('guideDia
 
 on('helpClose', 'click', () => $('helpDialog').close());
 on('openInput', 'change', (e) => withFile(e.target, openFresh));
+// 最初の画面の「サンプルで試す」
+document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', async () => {
+  try {
+    const res = await fetch(`samples/${b.dataset.sample}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await loadFile(openFresh, new File([await res.arrayBuffer()], b.dataset.name, { type: 'application/pdf' }));
+  } catch (err) {
+    console.error(err);
+    say(`サンプルを開けませんでした: ${err.message}`);
+  }
+}));
 on('mergeInput', 'change', (e) => withFile(e.target, mergeFile));
 on('annInput', 'change', async (e) => {
   const f = e.target.files?.[0];
@@ -4097,6 +4620,7 @@ document.addEventListener('click', (e) => {
 });
 
 on('undoBtn', 'click', undo);
+on('flowDoneBtn', 'click', () => setTool('select'));
 on('redoBtn', 'click', redo);
 on('prevBtn', 'click', () => goPage(S.cur - 1));
 on('nextBtn', 'click', () => goPage(S.cur + 1));
@@ -4154,9 +4678,11 @@ window.addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isComposing) return;
   if (k === 'escape' && !markPop.hidden) { closeMarkPop(); return; }
+  if (k === 'escape' && S.tool === 'block' && S.selAnn) { S.selAnn = null; drawFlowLayer(); return; }
   if (mod && k === 'v' && S.tool === 'block' && blockClip && flowOf(curItem())) { e.preventDefault(); pasteBlock(); return; }
   if (S.tool === 'block' && S.selBlock && selectedBlock()) {
     const b = selectedBlock();
+    if (k === 'enter' && selCell?.bid === b.id) { e.preventDefault(); typeInCell(b, selCell.ri, selCell.ci); return; }
     if (k === 'enter' && (b.type === 'text' || b.texts?.length)) { e.preventDefault(); openFlowEditor(b.type === 'text' ? b.id : b.texts[0].id); return; }
     if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteBlock(b.id); return; }
     if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) { e.preventDefault(); moveBlockBy(b.id, k === 'arrowup' ? -1 : 1); return; }
@@ -4257,6 +4783,6 @@ document.querySelector('.canvas-area').addEventListener('pointerdown', (e) => {
   const path = e.composedPath();
   if (path.some((n) => n.id === 'pageWrap' || n.id === 'searchResults' || n.classList?.contains('viewbar') || n.classList?.contains('hint'))) return;
   if (flowEd) closeFlowEditor(true);
-  else if (S.selBlock) { S.selBlock = null; selRange = null; fmtOpen = null; drawFlowLayer(); }
+  else if (S.selBlock || S.selAnn) { S.selBlock = null; selRange = null; fmtOpen = null; S.selAnn = null; drawFlowLayer(); }
 });
-if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock, textUnits, buildPdf };
+if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock, textUnits, buildPdf, readGrid, bandPixels };

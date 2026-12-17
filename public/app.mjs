@@ -159,6 +159,8 @@ async function restore() {
   S.zoom = sess.zoom;
   S.selected = new Set(sess.selected);
   S.pageNo = !!sess.pageNo;
+  fileHandle = (await store.get('handle').catch(() => null)) || null;
+  syncSaveLabel();
   setSaved('前回の続きから');
   return true;
 }
@@ -221,6 +223,8 @@ async function openFresh(file) {
   const doc = await loadDoc(file.name, buf, `d${uid++}`, false);
   await store.clear().catch(() => {});
   await store.set(`doc:${doc.id}`, doc.bytes).catch(() => {});
+  useHandle(nextHandle);
+  nextHandle = null;
   S.docs = [doc];
   thumbCache.clear();
   S.pages = [];
@@ -685,7 +689,7 @@ const TOOLS = {
   arrow: { key: 'a', label: '矢印' },
   white: { key: 'w', label: '白で隠す（下の文字データは残ります）', short: '白で隠す' },
   retext: { key: 'e', label: 'PDFの文字を書き換える（行をクリック）', short: '文字を直す' },
-  block: { key: 'b', label: 'ブロック編集（段落ごとに直す・並べ替える）', short: 'ブロック' },
+  block: { key: 'b', label: '編集（段落・表・画像を直す・並べ替える）', short: '編集' },
 };
 const LINE_H = 1.3;
 const TEXT_FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
@@ -4005,15 +4009,97 @@ async function buildPdf(indices) {
   return out.save();
 }
 
-async function exportPdf() {
+/* ----- 保存：開いたファイルにそのまま上書き（Chrome・Edge）。できないブラウザーはダウンロード ----- */
+const canPick = typeof window.showSaveFilePicker === 'function' && window.isSecureContext;
+let fileHandle = null; // 上書きするファイル
+let nextHandle = null; // 開いている途中のファイル
+let overwriteOk = false; // このファイルへの上書きを確かめたか
+const PDF_TYPES = [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }];
+async function pickOpen() {
+  if (typeof window.showOpenFilePicker !== 'function') return $('openInput').click();
+  let h;
+  try {
+    [h] = await window.showOpenFilePicker({ types: PDF_TYPES, excludeAcceptAllOption: false });
+  } catch (err) {
+    if (err?.name !== 'AbortError') $('openInput').click();
+    return;
+  }
+  nextHandle = h;
+  await loadFile(openFresh, await h.getFile());
+}
+function useHandle(h) {
+  fileHandle = h || null;
+  overwriteOk = false;
+  store.set('handle', fileHandle).catch(() => {});
+  syncSaveLabel();
+}
+function syncSaveLabel() {
+  const btn = $('exportBtn');
+  const name = fileHandle?.name;
+  btn.querySelector('.long').textContent = canPick ? '保存' : 'PDFを書き出す';
+  btn.querySelector('.short').textContent = canPick ? '保存' : '書き出す';
+  btn.dataset.tip = canPick ? (name ? `「${name}」に上書き保存（⌘S）` : '保存先を選んで保存（⌘S）') : 'PDFをダウンロード（⌘S）';
+  $('saveAsBtn').hidden = !canPick;
+}
+// 元のファイルに初めて上書きするときだけ確かめる
+function confirmOverwrite(name) {
+  const d = $('overwriteDialog');
+  $('owName').textContent = name;
+  d.showModal();
+  return new Promise((res) => {
+    const done = (v) => { d.close(); res(v); };
+    $('owOk').onclick = () => done('ok');
+    $('owAs').onclick = () => done('as');
+    $('owCancel').onclick = () => done(null);
+    d.oncancel = () => res(null);
+  });
+}
+async function askWrite(h) {
+  if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+    if ((await h.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('ファイルに書き込む許可がありませんでした');
+  }
+}
+async function writeTo(h, bytes) {
+  const w = await h.createWritable();
+  await w.write(new Blob([bytes], { type: 'application/pdf' }));
+  await w.close();
+}
+async function exportPdf(opts = {}) {
   if (!S.pages.length) return say('先にPDFを開いてください');
   closeEditor(true);
   if (flowEd) await closeFlowEditor(true);
   try {
-    setSaved('書き出し中…');
+    // 保存先を先に決める（ファイル選びの画面はボタンを押した直後でないと出せないため）
+    let h = null;
+    if (canPick && !opts.download) {
+      if (fileHandle && !opts.as) {
+        if (!overwriteOk) {
+          const ans = await confirmOverwrite(fileHandle.name);
+          if (!ans) return false;
+          if (ans === 'ok') { overwriteOk = true; h = fileHandle; }
+        } else h = fileHandle;
+      }
+      if (!h) {
+        try {
+          h = await window.showSaveFilePicker({ suggestedName: `${baseName()}${fileHandle ? '-edited' : ''}.pdf`, types: PDF_TYPES });
+        } catch (err) {
+          if (err?.name === 'AbortError') return false;
+          throw err;
+        }
+      }
+    }
+    if (h) await askWrite(h);
+    setSaved('保存中…');
     const bytes = await buildPdf(S.pages.map((_, i) => i));
-    download(new Blob([bytes], { type: 'application/pdf' }), `${baseName()}-edited.pdf`);
-    setSaved('書き出しました');
+    if (h) {
+      await writeTo(h, bytes);
+      if (h !== fileHandle) { useHandle(h); overwriteOk = true; }
+      setSaved(`「${h.name}」に保存しました`);
+      say(`「${h.name}」に保存しました（⌘S でまた上書き）`);
+    } else {
+      download(new Blob([bytes], { type: 'application/pdf' }), `${baseName()}-edited.pdf`);
+      setSaved('ダウンロードしました');
+    }
     return true;
   } catch (err) {
     console.error(err);
@@ -4444,8 +4530,10 @@ $('hintClose').addEventListener('click', () => {
 const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
 const needDoc = (fn) => () => (S.pages.length ? fn() : say('先にPDFを開いてください'));
 
-on('openBtn', 'click', () => $('openInput').click());
-on('emptyOpenBtn', 'click', () => $('openInput').click());
+on('openBtn', 'click', pickOpen);
+on('emptyOpenBtn', 'click', pickOpen);
+on('saveAsBtn', 'click', needDoc(() => exportPdf({ as: true })));
+on('downloadBtn', 'click', needDoc(() => exportPdf({ download: true })));
 on('mergeBtn', 'click', needDoc(() => $('mergeInput').click()));
 on('exportBtn', 'click', exportPdf);
 on('extractBtn', 'click', needDoc(extractPdf));
@@ -4671,8 +4759,8 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (document.querySelector('dialog[open]')) return;
   // 書き出し・開くは、入力欄にいても効かせる
-  if (mod && k === 's') { e.preventDefault(); document.activeElement?.blur?.(); exportPdf(); return; }
-  if (mod && k === 'o') { e.preventDefault(); $('openInput').click(); return; }
+  if (mod && k === 's') { e.preventDefault(); document.activeElement?.blur?.(); exportPdf({ as: e.shiftKey }); return; }
+  if (mod && k === 'o') { e.preventDefault(); pickOpen(); return; }
   if (mod && k === 'p' && S.pages.length) { e.preventDefault(); document.activeElement?.blur?.(); printPdf(); return; }
   if (mod && (k === 'h' || (e.altKey && e.code === 'KeyF')) && S.pages.length) { e.preventDefault(); openReplace(); return; }
   const tag = e.target.tagName;
@@ -4758,7 +4846,10 @@ window.addEventListener('drop', async (e) => {
   e.preventDefault();
   dragDepth = 0;
   document.body.classList.remove('file-over');
+  // ドロップしたファイルにも上書きできるよう、取れるときはファイルの場所も受け取る（await の前に呼ぶ必要がある）
+  const hp = !S.pages.length && e.dataTransfer.items?.length === 1 && e.dataTransfer.items[0].getAsFileSystemHandle ? e.dataTransfer.items[0].getAsFileSystemHandle() : null;
   const files = [...e.dataTransfer.files].filter((x) => x.type === 'application/pdf' || /\.pdf$/i.test(x.name));
+  if (hp && files.length === 1) { const h = await hp.catch(() => null); if (h?.kind === 'file') nextHandle = h; }
   if (!files.length) return say('PDFファイルをドロップしてください');
   for (const f of files) await loadFile(S.pages.length ? mergeFile : openFresh, f);
 });
@@ -4766,6 +4857,7 @@ window.addEventListener('drop', async (e) => {
 window.addEventListener('beforeunload', () => { if (saveTimer) saveNow(); });
 
 /* ---------- 起動 ---------- */
+syncSaveLabel();
 setTool('select');
 updateHistButtons();
 restore()

@@ -77,6 +77,7 @@
     <symbol id="i-replace" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5"/><path d="m13 13 3 3"/><path d="M14 20h7m-2.5-2.5L21 20l-2.5 2.5" stroke-width="1.5"/></symbol>
     <symbol id="i-float" viewBox="0 0 24 24"><path d="M4 6h16M4 10h6M4 14h6M4 18h16" stroke-opacity=".45"/><rect x="12" y="8.5" width="9" height="7.5" rx="1.2"/><path d="m14 4 2-2 2 2" stroke-width="1.5"/></symbol>
     <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M10 4.5v15"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.4 3.6a2 2 0 0 1 2.9 2.9L12.5 15.3l-3.8.9.9-3.8z"/></symbol>
     <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3.2" stroke-linecap="round"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2L20.5 12l-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/><path d="M19 3v3M17.5 4.5h3"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
@@ -115,6 +116,8 @@
         <button id="revertFlowBtn" type="button" role="menuitem" hidden><svg><use href="#i-undo"/></svg><span>ブロック編集をやめて元に戻す</span><small>ブロックで直した内容は消えます</small></button>
         <button id="extractBtn" type="button" role="menuitem"><svg><use href="#i-extract"/></svg><span>チェックしたページを抽出</span><small>左の一覧でチェック</small></button>
         <hr />
+        <button id="saveAsBtn" type="button" role="menuitem"><svg><use href="#i-save"/></svg><span>名前を付けて保存</span><small>⇧⌘S・保存先を選ぶ</small></button>
+        <button id="downloadBtn" type="button" role="menuitem"><svg><use href="#i-download"/></svg><span>PDFをダウンロード</span></button>
         <button id="printBtn" type="button" role="menuitem"><svg><use href="#i-print"/></svg><span>印刷</span><small>⌘P</small></button>
         <button id="replaceBtn" type="button" role="menuitem"><svg><use href="#i-replace"/></svg><span>文字を置き換える</span><small>⌘⌥F・ブロック編集のページと文字の書き込み</small></button>
         <button id="pageNoBtn" type="button" role="menuitem"><svg><use href="#i-list-num"/></svg><span>ページ番号を入れる</span></button>
@@ -127,7 +130,7 @@
         <button id="closeBtn" type="button" role="menuitem" class="danger"><svg><use href="#i-close"/></svg><span>閉じて最初の画面へ</span><small>保存するか確認します</small></button>
       </div>
     </details>
-    <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-download"/></svg><span class="long">PDFを書き出す</span><span class="short">書き出す</span></button>
+    <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-save"/></svg><span class="long">PDFを書き出す</span><span class="short">書き出す</span></button>
   </div>
   <input id="openInput" type="file" accept="application/pdf,.pdf" hidden />
   <input id="mergeInput" type="file" accept="application/pdf,.pdf" hidden />
@@ -155,7 +158,7 @@
         <button type="button" data-tool="select"><svg><use href="#i-select"/></svg></button>
       </div>
       <div class="tool-group">
-        <button type="button" data-tool="block"><svg><use href="#i-blocks"/></svg></button>
+        <button type="button" data-tool="block"><svg><use href="#i-edit"/></svg></button>
         <button id="aiBtn" type="button" class="insert ai-btn" title="Claudeで添削・構成の見直し"><svg><use href="#i-sparkle"/></svg><span class="cap">AI添削</span></button>
       </div>
       <div class="tool-group">
@@ -228,7 +231,7 @@
       <button id="hintClose" type="button" class="icon-btn small" aria-label="ヒントを閉じる"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="canvas-area">
-      <div class="flow-badge" role="status"><b>ブロック編集中</b><span>ダブルクリックで直す・⋮⋮ で並べ替え</span><button id="flowDoneBtn" type="button">終わる</button></div>
+      <div class="flow-badge" role="status"><b>編集中</b><span>ダブルクリックで直す・⋮⋮ で並べ替え</span><button id="flowDoneBtn" type="button">終わる</button></div>
       <div id="dropHint" class="empty-state">
         <svg class="empty-logo"><use href="#i-logo"/></svg>
         <h1>PDFを開いて、書き込んで、そのまま書き出す</h1>
@@ -240,7 +243,6 @@
         <div class="samples" aria-label="サンプルで試す">
           <span>サンプルで試す</span>
           <button type="button" class="chip" data-sample="ohanashikai-kikakusho.pdf" data-name="サンプル_お話し会企画書.pdf">お話し会の企画書</button>
-          <button type="button" class="chip" data-sample="rirekisho.pdf" data-name="サンプル_履歴書.pdf">履歴書（表・リスト）</button>
         </div>
         <ul class="feature-list">
           <li><svg><use href="#i-text"/></svg>文字・図形・ペン・マーカー</li>
@@ -329,6 +331,16 @@
     <button id="leaveCancel" type="button" class="btn">キャンセル</button>
     <button id="leaveDiscard" type="button" class="btn danger">保存しないで戻る</button>
     <button id="leaveSave" type="button" class="btn primary"><svg><use href="#i-download"/></svg><span>PDFを保存して戻る</span></button>
+  </div>
+</dialog>
+
+<dialog id="overwriteDialog" class="dialog leave">
+  <h2>元のファイルに上書きしますか？</h2>
+  <p class="dialog-sub">「<b id="owName"></b>」を、いまの内容で置き換えます。ブロック編集したページは、文字が画像として入ります（元の文字データは残りません）。このファイルへの上書きの確認は今回だけです。</p>
+  <div class="dialog-actions">
+    <button id="owCancel" type="button" class="btn">キャンセル</button>
+    <button id="owAs" type="button" class="btn">別の名前で保存</button>
+    <button id="owOk" type="button" class="btn primary"><svg><use href="#i-save"/></svg><span>上書き保存</span></button>
   </div>
 </dialog>
 
@@ -427,7 +439,7 @@
     </section>
     <section class="guide-step" data-title="ブロック編集">
       <div class="guide-art"><div class="ga-blocks"><div class="gb gb-sel"><i></i><i></i><i class="short"></i><span class="gb-grip">⋮⋮</span></div><div class="gb gb-img"></div><div class="gb"><i></i><i class="short"></i></div></div>
-        <div class="ga-chips"><span><svg><use href="#i-blocks"/></svg>ブロック <kbd>B</kbd></span></div></div>
+        <div class="ga-chips"><span><svg><use href="#i-edit"/></svg>編集 <kbd>B</kbd></span></div></div>
       <div class="guide-text">
         <h2>4. ブロック編集（Wordのように直す）</h2>
         <ul>
@@ -468,11 +480,11 @@
     </section>
     <section class="guide-step" data-title="保存する">
       <div class="guide-art"><svg class="ga-big"><use href="#i-download"/></svg>
-        <div class="ga-chips"><span><kbd>⌘</kbd><kbd>S</kbd> 書き出す</span><span><kbd>⌘</kbd><kbd>Z</kbd> 元に戻す</span></div></div>
+        <div class="ga-chips"><span><kbd>⌘</kbd><kbd>S</kbd> 保存</span><span><kbd>⌘</kbd><kbd>Z</kbd> 元に戻す</span></div></div>
       <div class="guide-text">
         <h2>7. 書き出す・最初に戻る</h2>
         <ul>
-          <li>右上の <b>「PDFを書き出す」</b>（<kbd>⌘</kbd><kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd>）で、直したPDFをダウンロード</li>
+          <li>右上の <b>「保存」</b>（<kbd>⌘</kbd><kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd>）で、開いたPDFにそのまま上書き保存（Chrome・Edge。はじめの1回だけ確認します）。別のファイルにするなら「…」メニューの「名前を付けて保存」。ほかのブラウザーではダウンロードになります</li>
           <li>間違えたら <kbd>⌘</kbd><kbd>Z</kbd> で元に戻せます</li>
           <li>左上のロゴを押すと、<b>保存するか確認</b>してから最初の画面に戻ります</li>
           <li>キーボードの近道は <button type="button" class="link-btn" id="guideShortcuts">ショートカット一覧</button> へ</li>
@@ -524,7 +536,7 @@
       <dl>
         <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>前 / 次のページ</dd>
         <dt><kbd>⌘</kbd><kbd>+</kbd> <kbd>⌘</kbd><kbd>−</kbd> <kbd>⌘</kbd><kbd>0</kbd></dt><dd>拡大 / 縮小 / ページ全体</dd>
-        <dt><kbd>⌘</kbd><kbd>S</kbd></dt><dd>PDFを書き出す</dd>
+        <dt><kbd>⌘</kbd><kbd>S</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>S</kbd></dt><dd>上書き保存 / 名前を付けて保存</dd>
         <dt><kbd>⌘</kbd><kbd>F</kbd></dt><dd>文字を検索</dd>
         <dt><kbd>⌘</kbd><kbd>⌥</kbd><kbd>F</kbd></dt><dd>文字を置き換える（ブロック編集のページと文字の書き込み）</dd>
         <dt><kbd>⌘</kbd><kbd>P</kbd></dt><dd>印刷</dd>

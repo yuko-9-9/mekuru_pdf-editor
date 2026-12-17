@@ -296,11 +296,18 @@ async function render() {
   const has = S.pages.length > 0;
   document.body.classList.toggle('empty', !has);
   if (!has) {
+    leaveStack();
     status.textContent = '';
     $('pageTotal').textContent = '0';
     return;
   }
   const item = curItem();
+  if (S.tool === 'block' && flowOf(item)) {
+    if (!(await renderStack(item))) return;
+    afterRender(item);
+    return;
+  }
+  leaveStack();
   const pdfPage = await getPage(item, { skip: flowEd?.b.id, marks: true });
   const dpr = window.devicePixelRatio || 1;
   const vp = pdfPage.getViewport({ scale: S.zoom, rotation: pageRot(pdfPage, item) });
@@ -326,6 +333,9 @@ async function render() {
   overlay.setAttribute('viewBox', `0 0 ${vp.width} ${vp.height}`);
   overlay.style.width = `${vp.width}px`;
   overlay.style.height = `${vp.height}px`;
+  afterRender(item);
+}
+function afterRender(item) {
   drawOverlay();
   if (editing) placeEditor();
   drawFlowLayer();
@@ -348,6 +358,19 @@ function goPage(i) {
   i = Math.trunc(Number(i));
   if (!Number.isInteger(i)) return;
   i = Math.max(0, Math.min(i, S.pages.length - 1));
+  // 縦につないで表示しているときは、そのページまでスクロールする
+  const sf = stack && S.pages[i]?.flowOf === stack.fid ? S.flows[stack.fid] : null;
+  if (sf && S.tool === 'block') {
+    if (flowEd) closeFlowEditor(true);
+    S.cur = i;
+    $('pageInput').value = String(i + 1);
+    $('prevBtn').disabled = S.cur === 0;
+    $('nextBtn').disabled = S.cur === S.pages.length - 1;
+    markCurrentThumb();
+    scrollToPart(sf, S.pages[i].part, true);
+    scheduleSave();
+    return;
+  }
   if (i === S.cur) { render(); return; }
   closeEditor(true);
   if (flowEd) closeFlowEditor(true);
@@ -1217,19 +1240,22 @@ function bandLayout(b) {
     else rows.push({ ts: [t], top, bot });
   }
   rows.sort((p, q) => p.top - q.top);
-  const sh = {}, cuts = [];
-  let off = 0;
+  const sh = {}, cuts = [], splits = [];
+  let off = 0, prevBot = null;
   for (const r of rows) {
     let d = 0, cut = 0;
+    // 行と行のあいだ（伸ばしたあとの位置）は、ページをまたぐときに切ってよい場所
+    if (prevBot != null && r.top + off > prevBot + 0.5) splits.push((prevBot + r.top + off) / 2);
     for (const t of r.ts) {
       sh[t.id] = off;
       d = Math.max(d, wrapBlock(t).length * t.size * t.lh - textH0(t));
       cut = Math.max(cut, t.cut ?? t.y0 + textH0(t));
     }
-    if (d > 0.01) { cuts.push({ y: Math.min(cut, b.h - 0.3), d }); off += d; }
+    if (d > 0.01) { cuts.push({ y: Math.min(cut, b.h - 0.3), d }); off += Math.max(0, d); }
+    prevBot = r.bot + off;
   }
   cuts.sort((p, q) => p.y - q.y);
-  return { sh, cuts, h: b.h + off };
+  return { sh, cuts, splits, h: b.h + off };
 }
 const blockH = (b) => (b.type === 'band' ? bandLayout(b).h : b.h);
 const edited = (t) => t.text !== t.orig || !!t.restyled;
@@ -1252,25 +1278,65 @@ function placements(fr) {
   if (fr.lines) return [{ t: fr.t || b, top: fr.y, from: fr.from, to: fr.to, lines: fr.lines }];
   if (b.type !== 'band') return [];
   const L = bandLayout(b);
-  return b.texts.map((t) => {
+  const by = fr.y - (fr.c0 || 0);
+  return b.texts.filter((t) => {
+    // ページをまたいで分かれた表は、その切れ端に入っている文字だけ
+    if (fr.c0 == null) return true;
+    const top = t.y0 + (L.sh[t.id] || 0);
+    return top >= fr.c0 - 0.5 && top < fr.c1 - 0.5;
+  }).map((t) => {
     const lines = wrapBlock(t);
-    return { t, top: fr.y + t.y0 + (L.sh[t.id] || 0), from: 0, to: lines.length, lines };
+    return { t, top: by + t.y0 + (L.sh[t.id] || 0), from: 0, to: lines.length, lines };
   });
 }
 
 // ブロックをページに流し込む。戻り値はページごとの [{ b, y, h, from, to, lines }]
 function flowLayout(f) {
+  // 前の版で作ったブロック編集：区切りのブロックが何ページ目の頭かを、今の並びから決めておく
+  if (f.blocks.some((b) => b.breakBefore && b.pg == null)) {
+    flowLayoutRaw(f).forEach((p, i) => p.forEach((fr) => { if (fr.b.pg == null) fr.b.pg = i; }));
+  }
+  return flowLayoutRaw(f);
+}
+function flowLayoutRaw(f) {
   const bottom = f.H - f.m.b;
   const parts = [[]];
   let y = f.m.t;
   const newPage = () => { parts.push([]); y = f.m.t; };
   f.blocks.forEach((b, bi) => {
     const page = () => parts[parts.length - 1];
-    if (b.breakBefore && page().length) newPage();
+    // 元のページの区切り。前のページから文字があふれてページが増えているときは、区切らずにそのまま続ける
+    if (b.breakBefore && page().length && (b.pg == null || parts.length - 1 < b.pg)) newPage();
     // ページの頭では前との間をあけない（文書の最初のブロックだけは元の余白を残す）
     let gap = page().length || bi === 0 ? b.gap || 0 : 0;
     // ふつうの段落の帯を直したら、文字として流し込む（長くなったら次のページへ続く）
     const pt = b.type === 'band' && b.plain && b.texts[0] && edited(b.texts[0]) ? b.texts[0] : null;
+    // 表などの帯が入りきらないときは、行と行のあいだで分けて、続きを次のページへ送る
+    if (b.type === 'band' && !pt && y + gap + blockH(b) > bottom + 0.5) {
+      const L = bandLayout(b);
+      const h = L.h;
+      let c0 = 0;
+      while (c0 < h - 0.01) {
+        const room = bottom - (y + gap);
+        if (h - c0 <= room + 0.5) {
+          page().push(c0 ? { b, y: y + gap, h: h - c0, c0, c1: h } : { b, y: y + gap, h });
+          y += gap + h - c0;
+          break;
+        }
+        const c = L.splits.filter((v) => v > c0 + 1 && v - c0 <= room + 0.5).pop();
+        if (c == null) {
+          if (page().length) { newPage(); gap = 0; continue; }
+          page().push(c0 ? { b, y: y + gap, h: h - c0, c0, c1: h } : { b, y: y + gap, h });
+          y += gap + h - c0;
+          break;
+        }
+        page().push({ b, y: y + gap, h: c - c0, c0, c1: c });
+        c0 = c;
+        newPage();
+        gap = 0;
+      }
+      return;
+    }
     if (b.type !== 'text' && !pt) {
       const h = blockH(b);
       if (y + gap + h > bottom + 0.5 && page().length) { newPage(); gap = 0; }
@@ -1324,6 +1390,16 @@ const drawTextFrag = (ctx, fr, scale) => drawLines(ctx, placements(fr)[0], scale
 
 // 帯を描く。直していなければ元の絵をそのまま、直した文字だけ下地の上に描き直す
 async function drawBand(ctx, fr, scale, skip) {
+  if (fr.c0 != null) {
+    // ページをまたいで分かれた切れ端：帯全体を、その切れ端の範囲だけ見えるように描く
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-1e5, fr.y * scale, 2e5, fr.h * scale);
+    ctx.clip();
+    await drawBand(ctx, { ...fr, y: fr.y - fr.c0, c0: undefined, c1: undefined }, scale, skip);
+    ctx.restore();
+    return;
+  }
   const b = fr.b, y = fr.y;
   const src = await assetImg(b.src);
   const L = bandLayout(b);
@@ -1775,19 +1851,26 @@ async function convertToFlow(indices) {
     const bots = chain.filter((x) => x.r.blocks.length).map((x) => H - Math.max(...x.r.blocks.map((b) => b.bottom)));
     const clamp = (v) => Math.max(18, Math.min(H * 0.3, v));
     const m = { t: clamp(tops.length ? Math.min(...tops) : 56), b: clamp(bots.length ? Math.min(...bots) : 56) };
+    // 下が空いているだけのページ（短い文書や最後のページ）で、下の余白が大きくなりすぎないようにする
+    m.b = Math.min(m.b, Math.max(m.t, 40));
     const cls = chain.filter((x) => x.r.blocks.length);
     const left = cls.length ? Math.min(...cls.map((x) => x.r.cl)) : 56;
     const right = cls.length ? Math.max(...cls.map((x) => x.r.cr)) : W - 56;
     const f = { id: `f${uid++}`, W, H, m, left, right, blocks: [], marks: [], versions: [], src: chain.map((x) => structuredClone(x.item)) };
+    // ページの下の端と、段落どうしのふつうの間隔（下で top/bottom を消す前に測っておく）
+    const lows = chain.map((x) => (x.r.blocks.length ? Math.max(...x.r.blocks.map((q) => q.bottom)) : null));
+    const gs = chain.flatMap((c) => c.r.blocks.slice(1).map((q, qi) => q.top - c.r.blocks[qi].bottom)).filter((v) => v >= 0 && v < H / 4);
+    const normalGap = gs.length ? median(gs) : 6;
     chain.forEach((x, pi) => {
       let prevBottom = m.t;
       x.r.blocks.forEach((b, j) => {
         b.gap = Math.max(0, Math.min(H / 2, b.top - prevBottom));
+        b.pg = pi;
         if (j === 0 && pi > 0) {
-          b.gap = 0;
+          // ページの頭のブロックは、前のページから文字があふれて続いたときのために、ふつうの段落の間隔を持たせておく
+          b.gap = normalGap;
           // 前のページの下が大きく空いていたら、元どおりページを分ける
-          const pb = chain[pi - 1].r.blocks;
-          const free = pb.length ? H - m.b - Math.max(...pb.map((q) => q.bottom)) : H;
+          const free = lows[pi - 1] == null ? H : H - m.b - lows[pi - 1];
           if (free > H * 0.25) b.breakBefore = true;
         }
         prevBottom = b.bottom;
@@ -1929,45 +2012,97 @@ async function addBlockAfter(id) {
   await openFlowEditor(b.id, { before, isNew: true });
 }
 
+// 選んでいるブロックの並び（Shift+クリックや「見出しの下までまとめて選ぶ」で、続けて複数選べる）
+let selRange = null; // [起点のid, 終点のid]
+function selectedIds(f) {
+  if (!f || !S.selBlock) return [];
+  if (selRange) {
+    const a = f.blocks.findIndex((b) => b.id === selRange[0]), z = f.blocks.findIndex((b) => b.id === selRange[1]);
+    const ids = a >= 0 && z >= 0 ? f.blocks.slice(Math.min(a, z), Math.max(a, z) + 1).map((b) => b.id) : [];
+    if (ids.includes(S.selBlock)) return ids;
+    selRange = null;
+  }
+  return [S.selBlock];
+}
+// 操作の対象：選んでいる並びにそのブロックが含まれていれば並びごと、そうでなければそのブロックだけ
+const groupOf = (f, id) => { const ids = selectedIds(f); return ids.includes(id) ? ids : [id]; };
+// 見出しの強さ（1が大見出し）。見出しでなければ Infinity
+const RANK = { h1: 1, h2: 2, h3: 3 };
+function blockRank(f, b) {
+  const t = b.type === 'text' ? b : b.type === 'band' && b.texts.length === 1 ? b.texts[0] : null;
+  return t ? RANK[levelOf(f, t)] ?? Infinity : Infinity;
+}
+// 見出しから、次の同じか上の強さの見出しの手前まで
+function selectSection(id) {
+  const f = flowOf(curItem());
+  const i = f?.blocks.findIndex((b) => b.id === id);
+  if (i == null || i < 0) return;
+  const r = blockRank(f, f.blocks[i]);
+  let j = i;
+  while (j + 1 < f.blocks.length && blockRank(f, f.blocks[j + 1]) > r) j++;
+  S.selBlock = id;
+  selRange = j > i ? [id, f.blocks[j].id] : null;
+  drawFlowLayer();
+  say(j > i ? `見出しから下の ${j - i + 1} 個のブロックを選びました。まとめて複製・コピー・移動・削除できます` : 'この見出しの下には、まとめるブロックがありません');
+}
+
 async function deleteBlock(id) {
   const f = flowOf(curItem());
   if (!f) return;
+  const ids = new Set(groupOf(f, id));
   commit();
-  const tids = new Set(textUnits(f).filter((u) => u.blk.id === id).map((u) => u.t.id));
-  f.blocks = f.blocks.filter((b) => b.id !== id);
+  const tids = new Set(textUnits(f).filter((u) => ids.has(u.blk.id)).map((u) => u.t.id));
+  f.blocks = f.blocks.filter((b) => !ids.has(b.id));
   f.marks = (f.marks || []).filter((m) => !tids.has(m.bid));
-  if (S.selBlock === id) S.selBlock = null;
+  if (ids.has(S.selBlock)) { S.selBlock = null; selRange = null; }
   closeMarkPop();
   await refreshFlow(f);
 }
 
+const cloneBlock = (b) => {
+  const copy = { ...structuredClone(b), id: `b${uid++}`, breakBefore: false };
+  if (copy.texts) for (const t of copy.texts) t.id = `t${uid++}`;
+  return copy;
+};
+// 複製したブロックを、選んだ状態にして見えるところまで動かす
+async function selectInserted(f, copies) {
+  S.selBlock = copies[0].id;
+  selRange = copies.length > 1 ? [copies[0].id, copies[copies.length - 1].id] : null;
+  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === copies[0]));
+  syncFlowPages(f.id);
+  const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
+  if (pi >= 0) S.cur = pi;
+  await refreshFlow(f);
+  flowLayer.querySelector('.fblock.sel')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
 async function duplicateBlock(id) {
   const f = flowOf(curItem());
-  const i = f?.blocks.findIndex((b) => b.id === id);
-  if (!f || i < 0) return;
+  if (!f || !f.blocks.some((b) => b.id === id)) return;
+  const ids = groupOf(f, id);
   commit();
-  const copy = { ...structuredClone(f.blocks[i]), id: `b${uid++}`, breakBefore: false };
-  if (copy.texts) for (const t of copy.texts) t.id = `t${uid++}`;
-  f.blocks.splice(i + 1, 0, copy);
-  S.selBlock = copy.id;
-  await refreshFlow(f);
+  const src = f.blocks.filter((b) => ids.includes(b.id));
+  const copies = src.map(cloneBlock);
+  f.blocks.splice(f.blocks.indexOf(src[src.length - 1]) + 1, 0, ...copies);
+  await selectInserted(f, copies);
 }
 
+// to は「元の並びで、この番号のブロックの前」
 async function moveBlockTo(id, to) {
   const f = flowOf(curItem());
-  const from = f?.blocks.findIndex((b) => b.id === id);
-  if (!f || from < 0) return;
-  if (from < to) to--;
-  to = Math.max(0, Math.min(f.blocks.length - 1, to));
-  if (to === from) return render();
+  if (!f || !f.blocks.some((b) => b.id === id)) return;
+  const ids = new Set(groupOf(f, id));
+  const moving = f.blocks.filter((b) => ids.has(b.id));
+  const before = f.blocks.slice(0, to).filter((b) => !ids.has(b.id)).length;
+  const rest = f.blocks.filter((b) => !ids.has(b.id));
+  rest.splice(before, 0, ...moving);
+  if (rest.every((b, i) => b === f.blocks[i])) return render();
   commit();
-  const [b] = f.blocks.splice(from, 1);
-  f.blocks.splice(to, 0, b);
+  f.blocks = rest;
   // 動かしたブロックが、前に入れたページ区切りを持っていかないようにする
-  b.breakBefore = false;
+  moving[0].breakBefore = false;
   S.selBlock = id;
   // 動かした先のページを表示する
-  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === b));
+  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === moving[0]));
   syncFlowPages(f.id);
   const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
   if (pi >= 0) S.cur = pi;
@@ -1975,10 +2110,12 @@ async function moveBlockTo(id, to) {
 }
 const moveBlockBy = (id, d) => {
   const f = flowOf(curItem());
-  const i = f?.blocks.findIndex((b) => b.id === id);
-  if (i == null || i < 0) return;
-  if (i + d < 0 || i + d >= f.blocks.length) return;
-  moveBlockTo(id, d < 0 ? i + d : i + d + 1);
+  if (!f) return;
+  const ids = groupOf(f, id);
+  const a = f.blocks.findIndex((b) => b.id === ids[0]);
+  const z = f.blocks.findIndex((b) => b.id === ids[ids.length - 1]);
+  if (a < 0 || (d < 0 && a === 0) || (d > 0 && z === f.blocks.length - 1)) return;
+  moveBlockTo(id, d < 0 ? a - 1 : z + 2);
 };
 
 function applyBlockProp(prop, value) {
@@ -2027,8 +2164,9 @@ async function moveToPage(id, dir, toPart) {
     if (head) {
       rest.splice(rest.indexOf(head), 0, b);
       b.breakBefore = true;
+      b.pg = target;
       head.breakBefore = false;
-    } else { rest.push(b); b.breakBefore = true; }
+    } else { rest.push(b); b.breakBefore = true; b.pg = target; }
   } else {
     const list = (parts[target] || []).map((fr) => fr.b).filter((x) => x !== b);
     const tail = list[list.length - 1];
@@ -2051,26 +2189,26 @@ async function moveToPage(id, dir, toPart) {
 // ブロックのコピー・貼り付け（別のページや、別のブロック編集の文書へも）
 let blockClip = null;
 function copyBlock(b) {
-  blockClip = structuredClone(b);
-  say('ブロックをコピーしました。貼り付けたい所のブロックを選んで ⌘V / Ctrl+V');
+  const f = flowOf(curItem());
+  const ids = groupOf(f, b.id);
+  blockClip = f.blocks.filter((x) => ids.includes(x.id)).map((x) => structuredClone(x));
+  say(`${blockClip.length > 1 ? `${blockClip.length}個のブロック` : 'ブロック'}をコピーしました。貼り付けたい所のブロックを選んで ⌘V / Ctrl+V`);
 }
 async function pasteBlock() {
   const f = flowOf(curItem());
-  if (!f || !blockClip) return;
+  if (!f || !blockClip?.length) return;
   commit();
-  const copy = { ...structuredClone(blockClip), id: `b${uid++}`, breakBefore: false };
-  if (copy.texts) for (const t of copy.texts) t.id = `t${uid++}`;
-  const ref = selectedBlock();
+  const copies = blockClip.map(cloneBlock);
+  const ids = selectedIds(f);
   let at;
-  if (ref) at = f.blocks.indexOf(ref) + 1;
+  if (ids.length) at = f.blocks.findIndex((b) => b.id === ids[ids.length - 1]) + 1;
   else {
     const frs = flowLayout(f)[curItem().part] || [];
     const last = frs[frs.length - 1];
     at = last ? f.blocks.indexOf(last.b) + 1 : f.blocks.length;
   }
-  f.blocks.splice(at, 0, copy);
-  S.selBlock = copy.id;
-  await refreshFlow(f);
+  f.blocks.splice(at, 0, ...copies);
+  await selectInserted(f, copies);
   say('貼り付けました');
 }
 
@@ -2079,8 +2217,7 @@ async function setGap(id, d) {
   const f = flowOf(curItem());
   const b = f?.blocks.find((x) => x.id === id);
   if (!b) return;
-  const fr = (flowLayout(f)[curItem().part] || []).find((x) => x.b === b);
-  const head = fr && f.blocks.indexOf(b) > 0 && (flowLayout(f)[curItem().part] || [])[0] === fr;
+  const head = f.blocks.indexOf(b) > 0 && flowLayout(f).some((p) => p[0]?.b === b);
   if (head) return say('ページのいちばん上のブロックなので、上との間隔はつきません');
   const next = Math.max(0, Math.round(((b.gap || 0) + d) * 2) / 2);
   if (next === (b.gap || 0)) return say('上との間隔はもう0です');
@@ -2114,9 +2251,87 @@ const flowLayer = $('flowLayer');
 function blockBtn(icon, title, fn) {
   const b = iconBtn(icon, title, fn);
   b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // ブラウザ標準の説明は出るまで遅く、出ないこともあるので、カーソルを合わせたらすぐ出る吹き出しにする
+  b.dataset.tip = title;
+  b.removeAttribute('title');
   return b;
 }
 const sep = () => { const i = document.createElement('i'); i.className = 'fsep'; return i; };
+// ブロック編集では、文書のページを縦につなげて表示する（ページをまたいでドラッグできるように）
+const STACK_GAP = 16;
+let stack = null; // { fid, tops: [px], ph }
+const offY = (f, part) => (stack && stack.fid === f.id ? stack.tops[part] ?? 0 : 0);
+const partItem = (f, part) => S.pages.find((p) => p.flowOf === f.id && p.part === part) || { flowOf: f.id, part };
+let stackGen = 0;
+async function renderStack(item) {
+  const f = flowOf(item);
+  const gen = ++stackGen;
+  const items = S.pages.filter((p) => p.flowOf === f.id).sort((a, b) => a.part - b.part);
+  const z = S.zoom, dpr = window.devicePixelRatio || 1;
+  const wrap = $('flowStack');
+  wrap.style.gap = `${STACK_GAP}px`;
+  const sheets = await Promise.all(items.map(async (it) => {
+    const pg = await getPage(it, { skip: flowEd?.b.id, marks: true });
+    const vp = pg.getViewport({ scale: z, rotation: 0 });
+    const off = document.createElement('canvas');
+    off.width = Math.floor(vp.width * dpr);
+    off.height = Math.floor(vp.height * dpr);
+    const ctx = off.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+    return { off, vp };
+  }));
+  if (gen !== stackGen) return false;
+  // 描き終わってから入れ替えて、ちらつかないようにする
+  while (wrap.children.length > items.length) wrap.lastChild.remove();
+  while (wrap.children.length < items.length) { const c = document.createElement('canvas'); c.className = 'fsheet'; wrap.append(c); }
+  sheets.forEach(({ off, vp }, i) => {
+    const c = wrap.children[i];
+    c.width = off.width;
+    c.height = off.height;
+    c.style.width = `${vp.width}px`;
+    c.style.height = `${vp.height}px`;
+    c.getContext('2d').drawImage(off, 0, 0);
+  });
+  const ph = f.H * z;
+  stack = { fid: f.id, tops: items.map((_, i) => i * (ph + STACK_GAP)), ph };
+  wrap.hidden = false;
+  canvas.style.display = 'none';
+  overlay.style.display = 'none';
+  view.W = f.W * z;
+  view.H = ph;
+  return true;
+}
+function leaveStack() {
+  if (!stack && $('flowStack').hidden) return;
+  stack = null;
+  stackGen++;
+  $('flowStack').hidden = true;
+  canvas.style.display = '';
+  overlay.style.display = '';
+}
+// スクロールに合わせて、いま見ているページの番号を変える
+function syncCurFromScroll() {
+  if (!stack || flowEd || fdrag) return;
+  const area = $('pageWrap').parentElement;
+  const wr = $('pageWrap').getBoundingClientRect(), ar = area.getBoundingClientRect();
+  const mid = ar.top + ar.height / 2 - wr.top;
+  let part = 0;
+  stack.tops.forEach((t, i) => { if (mid >= t - STACK_GAP / 2) part = i; });
+  const pi = S.pages.findIndex((p) => p.flowOf === stack.fid && p.part === part);
+  if (pi < 0 || pi === S.cur) return;
+  S.cur = pi;
+  $('pageInput').value = String(S.cur + 1);
+  $('prevBtn').disabled = S.cur === 0;
+  $('nextBtn').disabled = S.cur === S.pages.length - 1;
+  markCurrentThumb();
+}
+function scrollToPart(f, part, smooth) {
+  const area = $('pageWrap').parentElement;
+  const wr = $('pageWrap').getBoundingClientRect(), ar = area.getBoundingClientRect();
+  area.scrollTo({ top: area.scrollTop + wr.top - ar.top + offY(f, part) - 12, behavior: smooth ? 'smooth' : 'auto' });
+}
+
 function drawFlowLayer() {
   const item = curItem();
   const on = S.pages.length > 0 && S.tool === 'block';
@@ -2141,104 +2356,128 @@ function drawFlowLayer() {
     return;
   }
   const parts = flowLayout(f);
-  const frags = parts[item.part] || [];
-  for (const fr of frags) {
-    const b = fr.b;
-    const d = document.createElement('div');
-    d.className = `fblock ${b.type}`;
-    d.dataset.id = b.id;
-    const pad = b.type === 'text' ? 3 : 0;
-    // 帯はページの幅いっぱいなので、枠は本文の幅に合わせて見せる
-    const vx = b.type === 'band' ? Math.max(4, (f.left ?? 56) - 8) : b.x - pad;
-    const vw = b.type === 'band' ? Math.min(f.W - 4, (f.right ?? f.W - 56) + 8) - vx : b.w + pad * 2;
-    Object.assign(d.style, { left: `${vx * z}px`, top: `${fr.y * z}px`, width: `${vw * z}px`, height: `${fr.h * z}px` });
-    if (b.id === S.selBlock) d.classList.add('sel');
-    if (flowEd?.blk === b) d.classList.add('editing');
-    const first = fr.from == null || fr.from === 0;
-    if (!first) d.classList.add('cont');
-    const grip = document.createElement('button');
-    grip.type = 'button';
-    grip.className = 'fgrip';
-    grip.title = 'ドラッグで並べ替え';
-    grip.setAttribute('aria-label', 'ドラッグで並べ替え');
-    grip.innerHTML = '<svg><use href="#i-grip"/></svg>';
-    d.append(grip);
-    if (b.id === S.selBlock && first && flowEd?.blk !== b) {
-      const bar = document.createElement('div');
-      bar.className = 'fbar';
-      const u = selectedUnit();
-      if (u) {
-        bar.append(blockBtn('text', '文字を直す（Enter）', () => openFlowEditor(u.id)));
-        // 見出し・本文と、太字
-        const lv = document.createElement('select');
-        lv.className = 'fstyle';
-        lv.title = '見出し・本文';
-        lv.setAttribute('aria-label', '見出し・本文');
-        for (const [key, [label]] of Object.entries(LEVELS)) lv.add(new Option(label, key));
-        lv.value = levelOf(f, u);
-        lv.addEventListener('pointerdown', (e) => e.stopPropagation());
-        lv.addEventListener('change', () => setTextStyle({ level: lv.value }));
-        const bold = blockBtn('bold', '太字（⌘B）', () => setTextStyle({ bold: !u.bold }));
-        bold.setAttribute('aria-pressed', String(!!u.bold));
-        bar.append(lv, bold, sep());
+  const shown = stack?.fid === f.id ? parts.map((_, i) => i) : [item.part];
+  const sel = new Set(selectedIds(f));
+  const firstSel = f.blocks.find((b) => sel.has(b.id));
+  for (const pi of shown) {
+    const oy = offY(f, pi);
+    for (const fr of parts[pi] || []) {
+      const b = fr.b;
+      const d = document.createElement('div');
+      d.className = `fblock ${b.type}`;
+      d.dataset.id = b.id;
+      d.dataset.part = String(pi);
+      const pad = b.type === 'text' ? 3 : 0;
+      // 帯はページの幅いっぱいなので、枠は本文の幅に合わせて見せる
+      const vx = b.type === 'band' ? Math.max(4, (f.left ?? 56) - 8) : b.x - pad;
+      const vw = b.type === 'band' ? Math.min(f.W - 4, (f.right ?? f.W - 56) + 8) - vx : b.w + pad * 2;
+      Object.assign(d.style, { left: `${vx * z}px`, top: `${oy + fr.y * z}px`, width: `${vw * z}px`, height: `${fr.h * z}px` });
+      if (sel.has(b.id)) d.classList.add('sel');
+      if (sel.size > 1 && sel.has(b.id)) d.classList.add('multi');
+      if (flowEd?.blk === b) d.classList.add('editing');
+      const first = (fr.from == null || fr.from === 0) && !fr.c0;
+      if (!first) d.classList.add('cont');
+      const grip = document.createElement('button');
+      grip.type = 'button';
+      grip.className = 'fgrip';
+      grip.dataset.tip = 'ドラッグで並べ替え（別のページへも）';
+      grip.setAttribute('aria-label', 'ドラッグで並べ替え');
+      grip.innerHTML = '<svg><use href="#i-grip"/></svg>';
+      d.append(grip);
+      if (b === firstSel && first && flowEd?.blk !== b) {
+        const bar = document.createElement('div');
+        bar.className = 'fbar';
+        if (sel.size > 1) {
+          const n = document.createElement('span');
+          n.className = 'fcount';
+          n.textContent = `${sel.size}個`;
+          bar.append(n, sep(),
+            blockBtn('up', 'まとめて前へ（Alt+↑）', () => moveBlockBy(b.id, -1)),
+            blockBtn('down', 'まとめて後ろへ（Alt+↓）', () => moveBlockBy(b.id, 1)),
+            sep(),
+            blockBtn('copy', 'まとめて複製（⌘D）', () => duplicateBlock(b.id)),
+            blockBtn('clipboard', 'まとめてコピー（⌘C）。貼りたい所を選んで ⌘V', () => copyBlock(b)),
+            blockBtn('trash', 'まとめて削除（Delete）', () => deleteBlock(b.id)));
+        } else {
+          const u = selectedUnit();
+          if (u) {
+            bar.append(blockBtn('text', '文字を直す（Enter）', () => openFlowEditor(u.id)));
+            // 見出し・本文と、太字
+            const lv = document.createElement('select');
+            lv.className = 'fstyle';
+            lv.dataset.tip = '見出し・本文';
+            lv.setAttribute('aria-label', '見出し・本文');
+            for (const [key, [label]] of Object.entries(LEVELS)) lv.add(new Option(label, key));
+            lv.value = levelOf(f, u);
+            lv.addEventListener('pointerdown', (e) => e.stopPropagation());
+            lv.addEventListener('change', () => setTextStyle({ level: lv.value }));
+            const bold = blockBtn('bold', '太字（⌘B）', () => setTextStyle({ bold: !u.bold }));
+            bold.setAttribute('aria-pressed', String(!!u.bold));
+            bar.append(lv, bold);
+            if (blockRank(f, b) < Infinity) bar.append(blockBtn('section', '見出しの下までまとめて選ぶ（まとめてコピー・複製・移動）', () => selectSection(b.id)));
+            bar.append(sep());
+          }
+          bar.append(
+            blockBtn('up', '前へ（Alt+↑）', () => moveBlockBy(b.id, -1)),
+            blockBtn('down', '後ろへ（Alt+↓）', () => moveBlockBy(b.id, 1)),
+            blockBtn('page-up', '前のページへ移す', () => moveToPage(b.id, -1)),
+            blockBtn('page-down', '次のページへ移す', () => moveToPage(b.id, 1)),
+            sep(),
+            blockBtn('gap-less', `上との間隔をせまく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, -4)),
+            blockBtn('gap-more', `上との間隔をひろく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, 4)),
+            sep(),
+            blockBtn('page-plus', 'この下に段落を足す', () => addBlockAfter(b.id)),
+            blockBtn('copy', '複製（⌘D）', () => duplicateBlock(b.id)),
+            blockBtn('clipboard', 'コピー（⌘C）。貼りたい所を選んで ⌘V', () => copyBlock(b)),
+            blockBtn('trash', '削除（Delete）', () => deleteBlock(b.id)),
+          );
+        }
+        if (oy + fr.y * z < 44) bar.classList.add('below');
+        d.append(bar);
       }
-      bar.append(
-        blockBtn('up', '前へ（Alt+↑）', () => moveBlockBy(b.id, -1)),
-        blockBtn('down', '後ろへ（Alt+↓）', () => moveBlockBy(b.id, 1)),
-        blockBtn('page-up', '前のページへ移す', () => moveToPage(b.id, -1)),
-        blockBtn('page-down', '次のページへ移す', () => moveToPage(b.id, 1)),
-        sep(),
-        blockBtn('gap-less', `上との間隔をせまく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, -4)),
-        blockBtn('gap-more', `上との間隔をひろく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, 4)),
-        sep(),
-        blockBtn('page-plus', 'この下に段落を足す', () => addBlockAfter(b.id)),
-        blockBtn('copy', '複製（⌘D）。⌘C でコピーして、別のページで ⌘V で貼り付けもできます', () => duplicateBlock(b.id)),
-        blockBtn('trash', '削除（Delete）', () => deleteBlock(b.id)),
-      );
-      if (fr.y * z < 44) bar.classList.add('below');
-      d.append(bar);
-    }
-    if (b.type === 'img' && b.id === S.selBlock) {
-      const h = document.createElement('span');
-      h.className = 'fresize';
-      h.title = 'ドラッグで大きさを変える';
-      d.append(h);
-    }
-    // 帯の中の、直せる文字の場所
-    if (b.type === 'band') {
-      for (const p of placements(fr)) {
-        if (flowEd?.b === p.t) continue;
-        const h = document.createElement('div');
-        h.className = b.id === S.selBlock && selectedUnit() === p.t ? 'ftext sel' : 'ftext';
-        h.dataset.id = b.id;
-        h.dataset.tid = p.t.id;
-        h.title = 'ダブルクリックで直す';
-        const n = Math.max(1, p.to - p.from);
-        Object.assign(h.style, {
-          left: `${(p.t.x - 2 - vx) * z}px`, top: `${(p.top - fr.y) * z}px`, width: `${(p.t.w + 4) * z}px`, height: `${n * p.t.size * p.t.lh * z}px`,
-        });
+      if (b.type === 'img' && b.id === S.selBlock && sel.size === 1) {
+        const h = document.createElement('span');
+        h.className = 'fresize';
+        h.dataset.tip = 'ドラッグで大きさを変える';
         d.append(h);
       }
+      // 帯の中の、直せる文字の場所
+      if (b.type === 'band') {
+        for (const p of placements(fr)) {
+          if (flowEd?.b === p.t) continue;
+          const h = document.createElement('div');
+          h.className = sel.size === 1 && b.id === S.selBlock && selectedUnit() === p.t ? 'ftext sel' : 'ftext';
+          h.dataset.id = b.id;
+          h.dataset.tid = p.t.id;
+          const n = Math.max(1, p.to - p.from);
+          Object.assign(h.style, {
+            left: `${(p.t.x - 2 - vx) * z}px`, top: `${(p.top - fr.y) * z}px`, width: `${(p.t.w + 4) * z}px`, height: `${n * p.t.size * p.t.lh * z}px`,
+          });
+          d.append(h);
+        }
+      }
+      flowLayer.append(d);
     }
-    flowLayer.append(d);
+    for (const r of markRects(partItem(f, pi))) {
+      const m = document.createElement('button');
+      m.type = 'button';
+      m.className = 'fmark';
+      m.dataset.mark = r.m.id;
+      m.title = 'クリックで変更前と後を見る';
+      Object.assign(m.style, { left: `${(r.x - (r.del ? 2 : 0)) * z}px`, top: `${oy + r.y * z}px`, width: `${(r.w + (r.del ? 4 : 0)) * z}px`, height: `${r.h * z}px` });
+      flowLayer.append(m);
+    }
   }
-  for (const r of markRects(item)) {
-    const m = document.createElement('button');
-    m.type = 'button';
-    m.className = 'fmark';
-    m.dataset.mark = r.m.id;
-    m.title = 'クリックで変更前と後を見る';
-    Object.assign(m.style, { left: `${(r.x - (r.del ? 2 : 0)) * z}px`, top: `${r.y * z}px`, width: `${(r.w + (r.del ? 4 : 0)) * z}px`, height: `${r.h * z}px` });
-    flowLayer.append(m);
-  }
-  if (item.part === parts.length - 1 && !flowEd) {
+  const lastPart = parts.length - 1;
+  if (shown.includes(lastPart) && !flowEd) {
+    const frags = parts[lastPart] || [];
     const last = frags[frags.length - 1];
     const add = document.createElement('button');
     add.type = 'button';
     add.className = frags.length ? 'fadd' : 'fadd empty';
     add.innerHTML = `<svg><use href="#i-plus"/></svg><span>${frags.length ? '段落を足す' : 'クリックして文字を入力'}</span>`;
     const y = last ? last.y + last.h + 8 : f.m.t;
-    Object.assign(add.style, { left: `${(f.left ?? 56) * z}px`, top: `${y * z}px` });
+    Object.assign(add.style, { left: `${(f.left ?? 56) * z}px`, top: `${offY(f, lastPart) + y * z}px` });
     add.addEventListener('click', () => addBlockAfter(last ? last.b.id : null));
     if (y + 20 < f.H) flowLayer.append(add);
   }
@@ -2247,48 +2486,121 @@ function drawFlowLayer() {
 
 let fdrag = null;
 let lastBlockTap = { id: null, t: 0 };
+const layerY = (e) => e.clientY - flowLayer.getBoundingClientRect().top;
+function setCurPart(f, part) {
+  const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
+  if (pi < 0 || pi === S.cur) return;
+  S.cur = pi;
+  $('pageInput').value = String(S.cur + 1);
+  markCurrentThumb();
+}
 flowLayer.addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
   const mark = e.target.closest('.fmark');
   if (mark) { e.preventDefault(); openMarkPop(mark.dataset.mark, mark); return; }
   if (e.target.closest('.fbar, .flow-convert, .fadd')) return;
   const hot = e.target.closest('.ftext');
-  const el = hot ? flowLayer.querySelector(`.fblock[data-id="${hot.dataset.id}"]`) : e.target.closest('.fblock');
+  const el = hot ? hot.closest('.fblock') : e.target.closest('.fblock');
   closeMarkPop();
   if (!el) {
     if (flowEd) closeFlowEditor(true);
-    else if (S.selBlock) { S.selBlock = null; drawFlowLayer(); }
+    else if (S.selBlock) { S.selBlock = null; selRange = null; drawFlowLayer(); }
     return;
   }
   const f = flowOf(curItem());
   const b = f.blocks.find((x) => x.id === el.dataset.id);
+  setCurPart(f, Number(el.dataset.part));
   e.preventDefault();
+  // Shift+クリックで、続けて複数選ぶ
+  if (e.shiftKey && S.selBlock && S.selBlock !== b.id && !flowEd) {
+    selRange = [selRange?.[0] || S.selBlock, b.id];
+    drawFlowLayer();
+    return;
+  }
   if (e.target.closest('.fresize')) {
     flowLayer.setPointerCapture(e.pointerId);
     fdrag = { kind: 'resize', b, f, x0: e.clientX, w0: b.w, ratio: b.h / b.w, before: histState() };
     return;
   }
+  const inSel = selectedIds(f).includes(b.id);
   if (e.target.closest('.fgrip')) {
     flowLayer.setPointerCapture(e.pointerId);
-    S.selBlock = b.id;
-    fdrag = { kind: 'move', b, f, el, y0: e.clientY, moved: false };
-    el.classList.add('dragging');
+    if (!inSel) { S.selBlock = b.id; selRange = null; }
+    fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false };
     return;
   }
   // 選んであるブロックをもう一度押す・ダブルクリックで直す
   const tapId = hot ? hot.dataset.tid : b.id;
-  if (hot) selText = hot.dataset.tid;
   const dbl = lastBlockTap.id === tapId && e.timeStamp - lastBlockTap.t < 450;
   lastBlockTap = { id: tapId, t: e.timeStamp };
-  if (b.type === 'text' && (dbl || S.selBlock === b.id)) { openFlowEditor(b.id); return; }
-  if (hot && (dbl || S.selBlock === b.id)) { openFlowEditor(hot.dataset.tid); return; }
+  const single = !selRange;
+  if (single && b.type === 'text' && (dbl || S.selBlock === b.id)) { openFlowEditor(b.id); return; }
+  if (single && hot && (dbl || (S.selBlock === b.id && selText === hot.dataset.tid))) { openFlowEditor(hot.dataset.tid); return; }
+  if (hot) selText = hot.dataset.tid;
   if (flowEd) closeFlowEditor(true);
-  S.selBlock = b.id;
+  if (!inSel || dbl) { S.selBlock = b.id; selRange = null; }
   drawFlowLayer();
   // そのままドラッグしても並べ替えられるようにする
   flowLayer.setPointerCapture(e.pointerId);
-  fdrag = { kind: 'move', b, f, el: flowLayer.querySelector(`.fblock[data-id="${b.id}"]`), y0: e.clientY, moved: false, soft: true };
+  fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, soft: true };
 });
+// ドラッグ中に上下の端に近づいたら、自動でスクロールする
+let autoScroll = 0;
+function dragAutoScroll(e) {
+  window.clearInterval(autoScroll);
+  const area = $('pageWrap').parentElement;
+  const ar = area.getBoundingClientRect();
+  const v = e.clientY < ar.top + 60 ? -14 : e.clientY > ar.bottom - 60 ? 14 : 0;
+  if (!v || !fdrag) return;
+  const last = { clientX: e.clientX, clientY: e.clientY };
+  autoScroll = window.setInterval(() => {
+    if (!fdrag) { window.clearInterval(autoScroll); return; }
+    area.scrollTop += v;
+    dragMove(last);
+  }, 30);
+}
+function dragMove(e) {
+  const z = S.zoom;
+  const dy = layerY(e) - fdrag.y0;
+  const f = fdrag.f;
+  const ids = new Set(groupOf(f, fdrag.b.id));
+  const els = [...flowLayer.querySelectorAll('.fblock')].filter((x) => ids.has(x.dataset.id));
+  // 左のページ一覧の上に持っていったら、そのページへ移す
+  const li = thumbUnder(e, f);
+  document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x !== li && x.classList.remove('drop-to'));
+  for (const x of els) { x.classList.add('dragging'); x.style.transform = `translateY(${dy}px)`; }
+  if (li) {
+    li.classList.add('drop-to');
+    fdrag.page = S.pages.find((p) => p.key === li.dataset.key);
+    flowLayer.querySelector('.fdrop')?.remove();
+    return;
+  }
+  fdrag.page = null;
+  // 落とす場所を線で示す（縦につないだページのどこでも）
+  const parts = flowLayout(f);
+  const yPx = layerY(e);
+  let part = 0;
+  parts.forEach((_, i) => { if (yPx >= offY(f, i) - STACK_GAP / 2) part = i; });
+  if (!stack) part = curItem().part;
+  const y = (yPx - offY(f, part)) / z;
+  const frags = (parts[part] || []).filter((fr) => !ids.has(fr.b.id));
+  let target = null, lineY = 0;
+  for (const fr of frags) {
+    if (y < fr.y + fr.h / 2) { target = fr.b; lineY = fr.y - 3; break; }
+  }
+  const lastFr = frags[frags.length - 1];
+  if (!target && lastFr) lineY = lastFr.y + lastFr.h + 3;
+  if (!target && !lastFr) {
+    // 中身がないページ：次のページの頭の前に入れる
+    target = parts.slice(part + 1).flat().find((fr) => !ids.has(fr.b.id))?.b || null;
+    lineY = f.m.t - 3;
+  }
+  fdrag.target = target;
+  fdrag.after = !target && lastFr ? lastFr.b : null;
+  let line = flowLayer.querySelector('.fdrop');
+  if (!line) { line = document.createElement('div'); line.className = 'fdrop'; flowLayer.append(line); }
+  line.style.top = `${offY(f, part) + lineY * z}px`;
+}
 flowLayer.addEventListener('pointermove', (e) => {
   if (!fdrag) return;
   const z = S.zoom;
@@ -2302,38 +2614,10 @@ flowLayer.addEventListener('pointermove', (e) => {
     render();
     return;
   }
-  const dy = e.clientY - fdrag.y0;
-  if (fdrag.soft && !fdrag.moved && Math.abs(dy) < 6) return;
-  // 左のページ一覧の上に持っていったら、そのページへ移す
-  const li = thumbUnder(e, fdrag.f);
-  document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x !== li && x.classList.remove('drop-to'));
-  if (li) {
-    li.classList.add('drop-to');
-    fdrag.moved = true;
-    fdrag.page = S.pages.find((p) => p.key === li.dataset.key);
-    flowLayer.querySelector('.fdrop')?.remove();
-    if (fdrag.el) fdrag.el.style.transform = `translateY(${dy}px)`;
-    return;
-  }
-  fdrag.page = null;
+  if (fdrag.soft && !fdrag.moved && Math.abs(layerY(e) - fdrag.y0) < 6) return;
   fdrag.moved = true;
-  fdrag.el?.classList.add('dragging');
-  if (fdrag.el) fdrag.el.style.transform = `translateY(${dy}px)`;
-  // 落とす場所を線で示す
-  const r = flowLayer.getBoundingClientRect();
-  const y = (e.clientY - r.top) / z;
-  const frags = (flowLayout(fdrag.f)[curItem().part] || []).filter((fr) => fr.b !== fdrag.b);
-  let target = null, lineY = 0;
-  for (const fr of frags) {
-    if (y < fr.y + fr.h / 2) { target = fr.b; lineY = fr.y - 3; break; }
-  }
-  const lastFr = frags[frags.length - 1];
-  if (!target && lastFr) lineY = lastFr.y + lastFr.h + 3;
-  fdrag.target = target;
-  fdrag.after = !target && lastFr ? lastFr.b : null;
-  let line = flowLayer.querySelector('.fdrop');
-  if (!line) { line = document.createElement('div'); line.className = 'fdrop'; flowLayer.append(line); }
-  line.style.top = `${lineY * z}px`;
+  dragMove(e);
+  dragAutoScroll(e);
 });
 function thumbUnder(e, f) {
   const li = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#thumbList li');
@@ -2343,6 +2627,7 @@ function thumbUnder(e, f) {
 async function endFlowDrag() {
   const d = fdrag;
   fdrag = null;
+  window.clearInterval(autoScroll);
   document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x.classList.remove('drop-to'));
   if (!d) return;
   if (d.kind === 'move' && d.page) { await moveToPage(d.b.id, 0, d.page.part); drawFlowLayer(); return; }
@@ -2358,7 +2643,7 @@ async function endFlowDrag() {
   else drawFlowLayer();
 }
 flowLayer.addEventListener('pointerup', endFlowDrag);
-flowLayer.addEventListener('pointercancel', () => { fdrag = null; drawFlowLayer(); });
+flowLayer.addEventListener('pointercancel', () => { fdrag = null; window.clearInterval(autoScroll); drawFlowLayer(); });
 
 // 段落を直す：その場に入力欄を重ね、打つたびに枠の高さとページの流れを直す
 const flowEditor = $('flowEditor');
@@ -2371,7 +2656,8 @@ async function openFlowEditor(id, opts = {}) {
   const b = u.t, blk = u.blk;
   if (flowEd) await closeFlowEditor(true);
   // 段落の始まりのページで直す
-  const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === blk && (fr.from == null || fr.from === 0)));
+  const has = (fr) => fr.b === blk && (fr.lines ? fr.from === 0 : placements(fr).some((q) => q.t === b));
+  const part = flowLayout(f).findIndex((p) => p.some(has));
   const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
   if (pi >= 0) S.cur = pi;
   flowEd = { b, blk, f, before: opts.before || histState(), orig: opts.isNew ? null : b.text };
@@ -2386,13 +2672,13 @@ async function openFlowEditor(id, opts = {}) {
 }
 function placeFlowEditor() {
   const { b, blk, f } = flowEd;
-  const fr = (flowLayout(f)[curItem().part] || []).find((x) => x.b === blk && (x.from == null || x.from === 0));
+  const fr = (flowLayout(f)[curItem().part] || []).find((x) => x.b === blk && (x.lines ? x.from === 0 : placements(x).some((q) => q.t === b)));
   const p = fr && placements(fr).find((x) => x.t === b);
   if (!p) { flowEditor.style.visibility = 'hidden'; return; }
   const z = S.zoom;
   Object.assign(flowEditor.style, {
     visibility: 'visible',
-    left: `${b.x * z}px`, top: `${p.top * z}px`, width: `${b.w * z + 1}px`,
+    left: `${b.x * z}px`, top: `${offY(f, curItem().part) + p.top * z}px`, width: `${b.w * z + 1}px`,
     font: blockFont(b, b.size * z), lineHeight: String(b.lh), color: b.color || '#000', textAlign: b.align || 'left',
   });
   flowEditor.style.height = 'auto';
@@ -2802,7 +3088,7 @@ async function drawFlowPdf(out, page, item, embedImage) {
   const f = flowOf(item);
   for (const fr of flowLayout(f)[item.part] || []) {
     const b = fr.b;
-    if (b.type === 'img' || (b.type === 'band' && !fr.lines && !b.texts.some(edited) && !bandLayout(b).cuts.length)) {
+    if (b.type === 'img' || (b.type === 'band' && !fr.lines && fr.c0 == null && !b.texts.some(edited) && !bandLayout(b).cuts.length)) {
       const img = await embedImage(S.assets[b.src]);
       page.drawImage(img, { x: b.x, y: f.H - fr.y - b.h, width: b.w, height: b.h });
       continue;
@@ -2842,12 +3128,14 @@ function setTool(name) {
     S.selBlock = null;
     closeMarkPop();
   }
+  const restack = (S.tool === 'block') !== (name === 'block') && !!flowOf(curItem());
   S.tool = name;
   if (S.colors[name]) S.color = S.colors[name];
   document.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === name)));
   if (name !== 'select') S.selAnn = null;
   drawOverlay();
   drawFlowLayer();
+  if (restack) render().then(() => { if (stack) scrollToPart(flowOf(curItem()), curItem().part); });
 }
 
 // 選択中の書き込みがあればそれに、なければ次に描くものに効かせる
@@ -3620,4 +3908,5 @@ restore()
   })
   .catch((err) => { console.error(err); render(); });
 // 動作確認用（?debug のときだけ）
+document.querySelector('.canvas-area').addEventListener('scroll', () => syncCurFromScroll(), { passive: true });
 if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock, textUnits };

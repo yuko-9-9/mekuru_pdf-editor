@@ -68,6 +68,8 @@
     <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" stroke-width="2.4"/></symbol>
     <symbol id="i-page-up" viewBox="0 0 24 24"><rect x="5" y="9" width="14" height="12" rx="1.5"/><path d="m8.5 6 3.5-3 3.5 3M12 3v9"/></symbol>
     <symbol id="i-page-down" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="12" rx="1.5"/><path d="m8.5 18 3.5 3 3.5-3M12 21v-9"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><rect x="9" y="3" width="6" height="3.5" rx="1"/><path d="M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-section" viewBox="0 0 24 24"><path d="M4 5h11M7 10h13M7 14.5h13M7 19h9"/><path d="M4 9v11" stroke-dasharray="1.5 2"/></symbol>
     <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3.2" stroke-linecap="round"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2L20.5 12l-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/><path d="M19 3v3M17.5 4.5h3"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
@@ -230,6 +232,7 @@
       </div>
       <div id="pageWrap">
         <canvas id="pdfCanvas"></canvas>
+        <div id="flowStack" hidden></div>
         <svg id="annOverlay"></svg>
         <textarea id="textEditor" class="text-editor" rows="1" spellcheck="false" hidden aria-label="文字を入力"></textarea>
         <div id="flowLayer" hidden></div>
@@ -399,7 +402,7 @@
           <li><b>「ブロック」</b> を選んで「このページを変換」。段落や画像が<b>ブロック</b>に分かれます</li>
           <li>段落を<b>ダブルクリック</b>してそのまま書き直し。文字が増えると<b>枠が伸び</b>、入りきらない分は<b>次のページが自動で増えます</b></li>
           <li>左の <b>⋮⋮</b> をドラッグ、または <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> で<b>並べ替え</b>。上に出るボタンで追加・複製・削除</li>
-          <li>表や見出しの線・背景も元のまま。マスの中の文字も直せて、増えると枠ごと伸びます。ブロックの上との間隔はバーの ⇕ ボタンで変えられます。見出し・太字はバーから、別のページへは左のページ一覧にドラッグ、⌘C / ⌘V でコピー＆貼り付けできます。「…」メニューからいつでも元に戻せます</li>
+          <li>表や見出しの線・背景も元のまま。マスの中の文字も直せて、増えると枠ごと伸びます。ブロックの上との間隔はバーの ⇕ ボタンで変えられます。見出し・太字はバーから、別のページへは左のページ一覧にドラッグ、⌘C / ⌘V でコピー＆貼り付けできます。見出しとその下をまとめて選ぶには、バーの「見出しの下までまとめて選ぶ」か Shift+クリック。「…」メニューからいつでも元に戻せます</li>
         </ul>
       </div>
     </section>

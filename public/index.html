@@ -75,6 +75,8 @@
     <symbol id="i-format" viewBox="0 0 24 24"><path d="M4 6h16M4 10h10M4 14h16M4 18h10"/><circle cx="18" cy="18" r="2.4"/></symbol>
     <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4h10v5"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v6H7z"/></symbol>
     <symbol id="i-replace" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5"/><path d="m13 13 3 3"/><path d="M14 20h7m-2.5-2.5L21 20l-2.5 2.5" stroke-width="1.5"/></symbol>
+    <symbol id="i-float" viewBox="0 0 24 24"><path d="M4 6h16M4 10h6M4 14h6M4 18h16" stroke-opacity=".45"/><rect x="12" y="8.5" width="9" height="7.5" rx="1.2"/><path d="m14 4 2-2 2 2" stroke-width="1.5"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M10 4.5v15"/></symbol>
     <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3.2" stroke-linecap="round"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2L20.5 12l-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/><path d="M19 3v3M17.5 4.5h3"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
@@ -226,6 +228,7 @@
       <button id="hintClose" type="button" class="icon-btn small" aria-label="ヒントを閉じる"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="canvas-area">
+      <div class="flow-badge" role="status"><b>ブロック編集中</b><span>ダブルクリックで直す・⋮⋮ で並べ替え</span><button id="flowDoneBtn" type="button">終わる</button></div>
       <div id="dropHint" class="empty-state">
         <svg class="empty-logo"><use href="#i-logo"/></svg>
         <h1>PDFを開いて、書き込んで、そのまま書き出す</h1>
@@ -233,6 +236,11 @@
         <div class="empty-actions">
           <button id="emptyOpenBtn" type="button" class="btn primary big"><svg><use href="#i-open"/></svg><span>PDFを選ぶ</span></button>
           <button id="emptyGuideBtn" type="button" class="btn big"><svg><use href="#i-help"/></svg><span>使い方ガイド</span></button>
+        </div>
+        <div class="samples" aria-label="サンプルで試す">
+          <span>サンプルで試す</span>
+          <button type="button" class="chip" data-sample="ohanashikai-kikakusho.pdf" data-name="サンプル_お話し会企画書.pdf">お話し会の企画書</button>
+          <button type="button" class="chip" data-sample="rirekisho.pdf" data-name="サンプル_履歴書.pdf">履歴書（表・リスト）</button>
         </div>
         <ul class="feature-list">
           <li><svg><use href="#i-text"/></svg>文字・図形・ペン・マーカー</li>
@@ -423,10 +431,11 @@
       <div class="guide-text">
         <h2>4. ブロック編集（Wordのように直す）</h2>
         <ul>
-          <li><b>「ブロック」</b> を選んで「このページを変換」。段落や画像が<b>ブロック</b>に分かれます</li>
+          <li><b>「ブロック」</b> を選ぶと、全ページがそのまま<b>ブロック</b>（段落・表・画像）に分かれます。編集中は背景がうっすら緑になり、上の「終わる」で抜けられます</li>
           <li>段落を<b>ダブルクリック</b>してそのまま書き直し。文字が増えると<b>枠が伸び</b>、入りきらない分は<b>次のページが自動で増えます</b></li>
           <li>左の <b>⋮⋮</b> をドラッグ、または <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> で<b>並べ替え</b>。上に出るボタンで追加・複製・削除</li>
           <li>表や見出しの線・背景も元のまま。マスの中の文字も直せて、増えると枠ごと伸びます。ブロックの上との間隔はバーの ⇕ ボタンで変えられます。見出し・太字はバーから、別のページへは左のページ一覧にドラッグ、⌘C / ⌘V でコピー＆貼り付けできます。見出しとその下をまとめて選ぶには、バーの「見出しの下までまとめて選ぶ」か Shift+クリック。「…」メニューからいつでも元に戻せます</li>
+          <li><b>表</b>：マスを選んでバーの表ボタンから行・列の追加と削除。空のマスはダブルクリックで入力。<b>画像・署名・はんこ</b>は本文とは別にページの上に重なるので、ドラッグで好きな位置へ（右下の丸で大きさ、バーで本文の流れに入れることも）</li>
           <li><b>箇条書き・番号付き</b>はバーのボタンで切り替え。リストの中で <kbd>Enter</kbd> を押すと次の項目（番号は自動で振り直し）、空のまま <kbd>Enter</kbd> か記号の後ろで <kbd>Backspace</kbd> で外れます。<b>書式</b>ボタンで配置・行間・明朝／ゴシック・下線・上の間隔・<b>改ページ</b></li>
         </ul>
       </div>

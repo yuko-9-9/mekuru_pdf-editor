@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>mekuru — ブラウザで使えるPDFエディター</title>
-<meta name="description" content="PDFを開いて、書き込み・ページ編集・結合をしてそのまま書き出せる、ブラウザだけで動くPDFエディター。ファイルはどこにも送信されません。" />
+<meta name="description" content="PDFを開いて、書き込み・ページ編集・結合をしてそのまま保存できる、ブラウザだけで動くPDFエディター。ファイルはどこにも送信されません。" />
 <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="./styles.css" />
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
@@ -112,14 +112,14 @@
       <div class="menu-list" role="menu">
         <button id="blankPageBtn" type="button" role="menuitem"><svg><use href="#i-page-plus"/></svg><span>白紙のページを追加</span></button>
         <button id="dupPageBtn" type="button" role="menuitem"><svg><use href="#i-copy"/></svg><span>このページを複製</span></button>
-        <button id="convertFlowBtn" type="button" role="menuitem"><svg><use href="#i-blocks"/></svg><span>このページをブロック編集にする</span><small>段落ごとに直す・並べ替える</small></button>
-        <button id="revertFlowBtn" type="button" role="menuitem" hidden><svg><use href="#i-undo"/></svg><span>ブロック編集をやめて元に戻す</span><small>ブロックで直した内容は消えます</small></button>
+        <button id="convertFlowBtn" type="button" role="menuitem"><svg><use href="#i-blocks"/></svg><span>このページを編集モードにする</span><small>段落ごとに直す・並べ替える</small></button>
+        <button id="revertFlowBtn" type="button" role="menuitem" hidden><svg><use href="#i-undo"/></svg><span>編集モードをやめて元に戻す</span><small>ブロックで直した内容は消えます</small></button>
         <button id="extractBtn" type="button" role="menuitem"><svg><use href="#i-extract"/></svg><span>チェックしたページを抽出</span><small>左の一覧でチェック</small></button>
         <hr />
         <button id="saveAsBtn" type="button" role="menuitem"><svg><use href="#i-save"/></svg><span>名前を付けて保存</span><small>⇧⌘S・保存先を選ぶ</small></button>
         <button id="downloadBtn" type="button" role="menuitem"><svg><use href="#i-download"/></svg><span>PDFをダウンロード</span></button>
         <button id="printBtn" type="button" role="menuitem"><svg><use href="#i-print"/></svg><span>印刷</span><small>⌘P</small></button>
-        <button id="replaceBtn" type="button" role="menuitem"><svg><use href="#i-replace"/></svg><span>文字を置き換える</span><small>⌘⌥F・ブロック編集のページと文字の書き込み</small></button>
+        <button id="replaceBtn" type="button" role="menuitem"><svg><use href="#i-replace"/></svg><span>文字を置き換える</span><small>⌘⌥F・編集モードのページと文字の書き込み</small></button>
         <button id="pageNoBtn" type="button" role="menuitem"><svg><use href="#i-list-num"/></svg><span>ページ番号を入れる</span></button>
         <button id="countBtn" type="button" role="menuitem"><svg><use href="#i-text"/></svg><span>文字数を数える</span></button>
         <hr />
@@ -130,7 +130,7 @@
         <button id="closeBtn" type="button" role="menuitem" class="danger"><svg><use href="#i-close"/></svg><span>閉じて最初の画面へ</span><small>保存するか確認します</small></button>
       </div>
     </details>
-    <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-save"/></svg><span class="long">PDFを書き出す</span><span class="short">書き出す</span></button>
+    <button id="exportBtn" type="button" class="btn primary needs-doc"><svg><use href="#i-save"/></svg><span class="long">保存</span><span class="short">保存</span></button>
   </div>
   <input id="openInput" type="file" accept="application/pdf,.pdf" hidden />
   <input id="mergeInput" type="file" accept="application/pdf,.pdf" hidden />
@@ -234,7 +234,7 @@
       <div class="flow-badge" role="status"><b>編集中</b><span>ダブルクリックで直す・⋮⋮ で並べ替え</span><button id="flowDoneBtn" type="button">終わる</button></div>
       <div id="dropHint" class="empty-state">
         <svg class="empty-logo"><use href="#i-logo"/></svg>
-        <h1>PDFを開いて、書き込んで、そのまま書き出す</h1>
+        <h1>PDFを開いて、書き込んで、そのまま保存</h1>
         <p>ここにPDFをドラッグ＆ドロップするか、ボタンから選んでください。</p>
         <div class="empty-actions">
           <button id="emptyOpenBtn" type="button" class="btn primary big"><svg><use href="#i-open"/></svg><span>PDFを選ぶ</span></button>
@@ -336,7 +336,7 @@
 
 <dialog id="overwriteDialog" class="dialog leave">
   <h2>元のファイルに上書きしますか？</h2>
-  <p class="dialog-sub">「<b id="owName"></b>」を、いまの内容で置き換えます。ブロック編集したページは、文字が画像として入ります（元の文字データは残りません）。このファイルへの上書きの確認は今回だけです。</p>
+  <p class="dialog-sub">「<b id="owName"></b>」を、いまの内容で置き換えます。編集モードしたページは、文字が画像として入ります（元の文字データは残りません）。このファイルへの上書きの確認は今回だけです。</p>
   <div class="dialog-actions">
     <button id="owCancel" type="button" class="btn">キャンセル</button>
     <button id="owAs" type="button" class="btn">別の名前で保存</button>
@@ -346,11 +346,11 @@
 
 <dialog id="replaceDialog" class="dialog replace">
   <h2>文字を置き換える</h2>
-  <p class="dialog-sub">ブロック編集にしたページの文字と、文字の書き込みをまとめて置き換えます。</p>
+  <p class="dialog-sub">編集モードにしたページの文字と、文字の書き込みをまとめて置き換えます。</p>
   <label class="rep-field"><span>探す文字</span><input id="repFind" type="text" autocomplete="off" /></label>
   <label class="rep-field"><span>置き換え後</span><input id="repWith" type="text" autocomplete="off" placeholder="空にすると消します" /></label>
   <p id="repInfo" class="rep-info"></p>
-  <p id="repNote" class="dialog-note" hidden>ブロック編集にしていないページの元の文字は置き換えられません。そのページはメニューの「このページをブロック編集にする」を先に押してください。</p>
+  <p id="repNote" class="dialog-note" hidden>編集モードにしていないページの元の文字は置き換えられません。そのページはメニューの「このページを編集モードにする」を先に押してください。</p>
   <div class="dialog-actions">
     <button id="repCancel" type="button" class="btn">キャンセル</button>
     <button id="repGo" type="button" class="btn primary" disabled>すべて置き換える</button>
@@ -391,12 +391,12 @@
       <div class="guide-art"><svg class="ga-big"><use href="#i-logo"/></svg>
         <div class="ga-chips"><span><svg><use href="#i-lock"/></svg>送信しない</span><span><svg><use href="#i-check"/></svg>自動保存</span></div></div>
       <div class="guide-text">
-        <h2>PDFを開いて、直して、そのまま書き出す</h2>
+        <h2>PDFを開いて、直して、そのまま保存</h2>
         <p>mekuru はブラウザーだけで動くPDFエディターです。インストールもログインも要りません。</p>
         <ul>
           <li>開いたファイルは<b>どこにも送られません</b>（AIで添削するときだけ、選んだ文字を送ります）</li>
           <li>作業は<b>自動で保存</b>されます。閉じても、次に開いたときに続きから</li>
-          <li>直した結果は、右上の <b>「PDFを書き出す」</b> で新しいPDFとして保存</li>
+          <li>直した結果は、右上の <b>「保存」</b>（⌘S）で開いたPDFにそのまま上書き保存</li>
         </ul>
       </div>
     </section>
@@ -433,20 +433,20 @@
         <ul>
           <li>ツールバーの <b>「文字を直す」</b> を選び、直したい<b>行をクリック</b></li>
           <li>その行が同じ位置・大きさの入力欄に変わるので、そのまま書き直せます</li>
-          <li>ちょっとした数字や名前の修正に向いています。段落ごと書き直すなら次の「ブロック編集」へ</li>
+          <li>ちょっとした数字や名前の修正に向いています。段落ごと書き直すなら次の「編集モード」へ</li>
         </ul>
       </div>
     </section>
-    <section class="guide-step" data-title="ブロック編集">
+    <section class="guide-step" data-title="編集">
       <div class="guide-art"><div class="ga-blocks"><div class="gb gb-sel"><i></i><i></i><i class="short"></i><span class="gb-grip">⋮⋮</span></div><div class="gb gb-img"></div><div class="gb"><i></i><i class="short"></i></div></div>
         <div class="ga-chips"><span><svg><use href="#i-edit"/></svg>編集 <kbd>B</kbd></span></div></div>
       <div class="guide-text">
-        <h2>4. ブロック編集（Wordのように直す）</h2>
+        <h2>4. 編集（Wordのように直す）</h2>
         <ul>
-          <li><b>「ブロック」</b> を選ぶと、全ページがそのまま<b>ブロック</b>（段落・表・画像）に分かれます。編集中は背景がうっすら緑になり、上の「終わる」で抜けられます</li>
+          <li><b>「編集」</b> を選ぶと、全ページがそのまま<b>ブロック</b>（段落・表・画像）に分かれます。編集中は背景がうっすら緑になり、上の「終わる」で抜けられます</li>
           <li>段落を<b>ダブルクリック</b>してそのまま書き直し。文字が増えると<b>枠が伸び</b>、入りきらない分は<b>次のページが自動で増えます</b></li>
           <li>左の <b>⋮⋮</b> をドラッグ、または <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> で<b>並べ替え</b>。上に出るボタンで追加・複製・削除</li>
-          <li>表や見出しの線・背景も元のまま。マスの中の文字も直せて、増えると枠ごと伸びます。ブロックの上との間隔はバーの ⇕ ボタンで変えられます。見出し・太字はバーから、別のページへは左のページ一覧にドラッグ、⌘C / ⌘V でコピー＆貼り付けできます。見出しとその下をまとめて選ぶには、バーの「見出しの下までまとめて選ぶ」か Shift+クリック。「…」メニューからいつでも元に戻せます</li>
+          <li>表や見出しの線・背景も元のまま。マスの中の文字も直せて、増えると枠ごと伸びます。見出し・太字はバーから、別のページへは左のページ一覧にドラッグ、⌘C / ⌘V でコピー＆貼り付けできます。見出しとその下をまとめて選ぶには、バーの「見出しの下までまとめて選ぶ」か Shift+クリック。「…」メニューからいつでも元に戻せます</li>
           <li><b>表</b>：マスを選んでバーの表ボタンから行・列の追加と削除。空のマスはダブルクリックで入力。<b>画像・署名・はんこ</b>は本文とは別にページの上に重なるので、ドラッグで好きな位置へ（右下の丸で大きさ、バーで本文の流れに入れることも）</li>
           <li><b>箇条書き・番号付き</b>はバーのボタンで切り替え。リストの中で <kbd>Enter</kbd> を押すと次の項目（番号は自動で振り直し）、空のまま <kbd>Enter</kbd> か記号の後ろで <kbd>Backspace</kbd> で外れます。<b>書式</b>ボタンで配置・行間・明朝／ゴシック・下線・上の間隔・<b>改ページ</b></li>
         </ul>
@@ -482,7 +482,7 @@
       <div class="guide-art"><svg class="ga-big"><use href="#i-download"/></svg>
         <div class="ga-chips"><span><kbd>⌘</kbd><kbd>S</kbd> 保存</span><span><kbd>⌘</kbd><kbd>Z</kbd> 元に戻す</span></div></div>
       <div class="guide-text">
-        <h2>7. 書き出す・最初に戻る</h2>
+        <h2>7. 保存する・最初に戻る</h2>
         <ul>
           <li>右上の <b>「保存」</b>（<kbd>⌘</kbd><kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>S</kbd>）で、開いたPDFにそのまま上書き保存（Chrome・Edge。はじめの1回だけ確認します）。別のファイルにするなら「…」メニューの「名前を付けて保存」。ほかのブラウザーではダウンロードになります</li>
           <li>間違えたら <kbd>⌘</kbd><kbd>Z</kbd> で元に戻せます</li>
@@ -514,17 +514,19 @@
         <dt><kbd>W</kbd></dt><dd>白で隠す（見た目だけ。元の文字データは残ります）</dd>
         <dt>ダブルクリック</dt><dd>文字・メモを直す</dd>
       </dl>
-      <h3>ブロック編集</h3>
+      <h3>編集モード</h3>
       <dl>
-        <dt><kbd>B</kbd></dt><dd>ブロック編集（段落ごとに直す。文字が増えると枠が広がり、ページも自動で増える）</dd>
+        <dt><kbd>B</kbd></dt><dd>編集（段落・表を直す。文字が増えると枠が広がり、ページも自動で増える）</dd>
         <dt>⋮⋮ をドラッグ</dt><dd>ブロックを並べ替え（<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> でも）</dd>
         <dt><kbd>Enter</kbd> / <kbd>Esc</kbd></dt><dd>選んだ段落を直す / 直し終わる</dd>
+        <dt><kbd>⌘</kbd><kbd>B</kbd></dt><dd>太字</dd>
+        <dt><kbd>Shift</kbd>+クリック</dt><dd>ブロックをまとめて選ぶ</dd>
         <dt>リストで <kbd>Enter</kbd></dt><dd>次の項目を足す（空のまま <kbd>Enter</kbd> でリストを終わる）</dd>
         <dt>AI添削</dt><dd>Claude が直した所に色がつく。押すと変更前と理由が出る</dd>
       </dl>
     </section>
     <section>
-      <h3>編集</h3>
+      <h3>取り消し・コピー</h3>
       <dl>
         <dt><kbd>⌘</kbd><kbd>Z</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Z</kbd></dt><dd>元に戻す / やり直し</dd>
         <dt><kbd>⌘</kbd><kbd>C</kbd> <kbd>⌘</kbd><kbd>V</kbd></dt><dd>コピー / 貼り付け</dd>
@@ -538,7 +540,7 @@
         <dt><kbd>⌘</kbd><kbd>+</kbd> <kbd>⌘</kbd><kbd>−</kbd> <kbd>⌘</kbd><kbd>0</kbd></dt><dd>拡大 / 縮小 / ページ全体</dd>
         <dt><kbd>⌘</kbd><kbd>S</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>S</kbd></dt><dd>上書き保存 / 名前を付けて保存</dd>
         <dt><kbd>⌘</kbd><kbd>F</kbd></dt><dd>文字を検索</dd>
-        <dt><kbd>⌘</kbd><kbd>⌥</kbd><kbd>F</kbd></dt><dd>文字を置き換える（ブロック編集のページと文字の書き込み）</dd>
+        <dt><kbd>⌘</kbd><kbd>⌥</kbd><kbd>F</kbd></dt><dd>文字を置き換える（編集モードのページと文字の書き込み）</dd>
         <dt><kbd>⌘</kbd><kbd>P</kbd></dt><dd>印刷</dd>
       </dl>
     </section>

@@ -24,7 +24,7 @@ const S = {
   size: 16, // 文字の大きさ（pt）
   selected: new Set(), // 抽出対象の頁（page.key）
   selAnn: null, // 選択中の注釈 id
-  flows: {}, // ブロック編集の文書 id -> { id, W, H, m, blocks, marks, versions, src }
+  flows: {}, // 編集モードの文書 id -> { id, W, H, m, blocks, marks, versions, src }
   assets: {}, // ブロックの画像 id -> dataURL（取り消しの記録に何度も複製しないよう分けて持つ）
   selBlock: null, // 選択中のブロック id
 };
@@ -188,7 +188,7 @@ async function applyHist(from, to) {
   S.selected = new Set(st.selected);
   S.selAnn = null;
   updateHistButtons();
-  // ブロック編集にする前まで戻したときは、すぐまた変換しないようにブロック編集を抜ける
+  // 編集モードにする前まで戻したときは、すぐまた変換しないように編集モードを抜ける
   if (S.tool === 'block' && S.pages.some((p) => !p.flowOf)) setTool('select');
   await renderAll();
   scheduleSave();
@@ -582,7 +582,7 @@ function rotateAnn(a, W, H) {
 }
 
 async function rotatePage(i) {
-  if (S.pages[i].flowOf) return say('ブロック編集のページは回転できません');
+  if (S.pages[i].flowOf) return say('編集モードのページは回転できません');
   closeEditor(true);
   commit();
   const item = S.pages[i];
@@ -598,7 +598,7 @@ async function rotatePage(i) {
 const cloneAnns = (anns) => structuredClone(anns).map((a) => ({ ...a, id: `a${uid++}` }));
 
 async function duplicatePage(i) {
-  if (S.pages[i].flowOf) return say('ブロック編集のページは複製できません（ブロックの複製は ⌘D / Ctrl+D）');
+  if (S.pages[i].flowOf) return say('編集モードのページは複製できません（ブロックの複製は ⌘D / Ctrl+D）');
   commit();
   const src = S.pages[i];
   const copy = { ...src, key: `${src.key}-c${uid++}`, anns: cloneAnns(src.anns) };
@@ -789,7 +789,7 @@ function drawOverlay() {
   }
   if (gesture?.preview) overlay.append(gesture.preview);
   syncProps();
-  // ブロック編集中は、重ねた画像などはブロックの画面に描く
+  // 編集モード中は、重ねた画像などはブロックの画面に描く
   if (stack && S.tool === 'block' && !drawOverlay.q) {
     drawOverlay.q = true;
     queueMicrotask(() => { drawOverlay.q = false; drawFlowLayer(); });
@@ -1142,7 +1142,7 @@ function lineAt(lines, u, v) {
 
 async function retextAt(u, v) {
   const item = curItem();
-  if (item.flowOf) return say('ブロック編集のページは「ブロック」ツール（B）で、段落をそのまま直せます');
+  if (item.flowOf) return say('編集モードのページは「編集」ツール（B）で、段落をそのまま直せます');
   const lines = await textLines(item);
   const line = lineAt(lines, u, v);
   if (!line) {
@@ -1184,10 +1184,10 @@ overlay.addEventListener('pointermove', async (evt) => {
 });
 overlay.addEventListener('pointerleave', () => overlay.querySelector('.retext-hover')?.remove());
 
-/* ---------- ブロック編集（段落・画像ごとに直す・並べ替える） ---------- */
+/* ---------- 編集モード（段落・画像ごとに直す・並べ替える） ---------- */
 // ページを「ブロック」（段落の文字、または画像）の並びに置き換える。
 // ブロックは上から順に流し込み、入りきらない分は次のページに送る（ページは自動で増える・減る）。
-// 位置・大きさはすべて pt。ブロック編集のページは { flowOf: 文書id, part: 何枚目か } を持つ
+// 位置・大きさはすべて pt。編集モードのページは { flowOf: 文書id, part: 何枚目か } を持つ
 const flowOf = (item) => (item?.flowOf ? S.flows[item.flowOf] : null);
 const blockFont = (b, px) => `${b.bold ? 700 : 400} ${px}px ${FONTS[b.font] || TEXT_FONT}`;
 const measureCtx = document.createElement('canvas').getContext('2d');
@@ -1343,7 +1343,7 @@ function placements(fr) {
 
 // ブロックをページに流し込む。戻り値はページごとの [{ b, y, h, from, to, lines }]
 function flowLayout(f) {
-  // 前の版で作ったブロック編集：区切りのブロックが何ページ目の頭かを、今の並びから決めておく
+  // 前の版で作った編集モード：区切りのブロックが何ページ目の頭かを、今の並びから決めておく
   if (f.blocks.some((b) => b.breakBefore && b.pg == null)) {
     flowLayoutRaw(f).forEach((p, i) => p.forEach((fr) => { if (fr.b.pg == null) fr.b.pg = i; }));
   }
@@ -1536,7 +1536,7 @@ function paintMarks(ctx, item, scale) {
   }
 }
 
-// ブロック編集のページを pdf.js のページと同じ形で扱えるようにする
+// 編集モードのページを pdf.js のページと同じ形で扱えるようにする
 function flowPage(item, opts = {}) {
   const f = flowOf(item);
   const base = blankPage({ w: f.W, h: f.H });
@@ -1939,7 +1939,7 @@ async function analyzePage(item) {
   return { W, H, blocks, cl, cr };
 }
 
-// indices のページをブロック編集にする。同じ大きさで続くページは1つの流れにまとめる
+// indices のページを編集モードにする。同じ大きさで続くページは1つの流れにまとめる
 async function convertToFlow(indices) {
   closeEditor(true);
   indices = indices.filter((i) => !S.pages[i].flowOf).sort((a, b) => a - b);
@@ -1999,7 +1999,7 @@ async function convertToFlow(indices) {
     // 画面のフォントで少し長くなって、元より1ページ増えてしまうときは、下の余白を少し詰める
     while (flowLayout(f).length > chain.length && f.m.b > 4) f.m.b -= 1;
     S.flows[f.id] = f;
-    // 元のページを取り除き、その場所にブロック編集のページを入れる
+    // 元のページを取り除き、その場所に編集モードのページを入れる
     const at = S.pages.indexOf(chain[0].item);
     const keys = new Set(chain.map((x) => x.item.key));
     S.pages = S.pages.filter((p) => !keys.has(p.key));
@@ -2018,7 +2018,7 @@ async function convertToFlow(indices) {
   await renderAll();
   scheduleSave();
   setSaved('');
-  say('ブロック編集にしました。ダブルクリックで直す・左の ⋮⋮ をドラッグで並べ替え');
+  say('編集モードにしました。ダブルクリックで直す・左の ⋮⋮ をドラッグで並べ替え');
 }
 
 async function revertFlow(id) {
@@ -2036,7 +2036,7 @@ async function revertFlow(id) {
   closeMarkPop();
   await renderAll();
   scheduleSave();
-  say('ブロック編集をやめて、元のページに戻しました（⌘Z / Ctrl+Z でブロック編集に戻せます）');
+  say('編集モードをやめて、元のページに戻しました（⌘Z / Ctrl+Z で編集モードに戻せます）');
 }
 
 async function deleteFlowPage(i) {
@@ -2307,7 +2307,7 @@ async function moveToPage(id, dir, toPart) {
   else say(`${pi + 1}ページ目に移しました（⌘Z / Ctrl+Z で戻せます）`);
 }
 
-// ブロックのコピー・貼り付け（別のページや、別のブロック編集の文書へも）
+// ブロックのコピー・貼り付け（別のページや、別の編集モードの文書へも）
 let blockClip = null;
 function copyBlock(b) {
   const f = flowOf(curItem());
@@ -2653,7 +2653,7 @@ function drawFloats(f, part, oy) {
   const item = partItem(f, part);
   if (!item.anns?.length) return;
   const z = S.zoom, W = f.W * z, H = f.H * z;
-  // 文字や線などの書き込みは、ブロック編集中は見えるだけ（「選択」で動かせる）
+  // 文字や線などの書き込みは、編集モード中は見えるだけ（「選択」で動かせる）
   const others = item.anns.filter((a) => a.type !== 'image');
   if (others.length) {
     const svg = el('svg', { class: 'fanns', viewBox: `0 0 ${W} ${H}`, width: W, height: H });
@@ -2856,7 +2856,7 @@ async function toggleHardBreak(id) {
   say(b.hardBreak ? '改ページを入れました（このブロックから次のページ）' : '改ページを外しました');
 }
 const sep = () => { const i = document.createElement('i'); i.className = 'fsep'; return i; };
-// ブロック編集では、文書のページを縦につなげて表示する（ページをまたいでドラッグできるように）
+// 編集モードでは、文書のページを縦につなげて表示する（ページをまたいでドラッグできるように）
 const STACK_GAP = 16;
 let stack = null; // { fid, tops: [px], ph }
 const offY = (f, part) => (stack && stack.fid === f.id ? stack.tops[part] ?? 0 : 0);
@@ -2958,14 +2958,14 @@ function drawFlowLayer() {
   const f = flowOf(item);
   const z = S.zoom;
   if (!f) {
-    // ブロック編集を選んだら、まだのページは全部そのまま変換する
+    // 編集モードを選んだら、まだのページは全部そのまま変換する
     const card = document.createElement('div');
     card.className = 'flow-convert busy';
     if (autoConv.failed) {
       card.innerHTML = `<svg class="fc-icon"><use href="#i-blocks"/></svg><strong>ブロックに分けられませんでした</strong><p>${autoConv.failed}</p><div class="fc-actions"><button type="button" class="btn primary">もう一度</button></div>`;
       card.querySelector('button').addEventListener('click', () => { autoConv.failed = null; drawFlowLayer(); });
     } else {
-      card.innerHTML = '<span class="spinner" aria-hidden="true"></span><strong>ブロック編集の準備をしています…</strong>';
+      card.innerHTML = '<span class="spinner" aria-hidden="true"></span><strong>編集モードの準備をしています…</strong>';
       autoConvert();
     }
     flowLayer.append(card);
@@ -3551,7 +3551,7 @@ function renderAiPanel() {
   cl.innerHTML = '';
   $('aiEmpty').hidden = !!f?.versions?.length;
   if (!f) {
-    $('aiEmpty').textContent = '添削すると、ここに版の履歴と変更点が並びます。このページは添削の前にブロック編集に変わります。';
+    $('aiEmpty').textContent = '添削すると、ここに版の履歴と変更点が並びます。このページは添削の前に編集モードに変わります。';
     $('aiBulk').hidden = true;
     return;
   }
@@ -3628,7 +3628,7 @@ async function restoreVersion(id, n) {
   say(n ? `第${n}版に切り替えました` : '原文に戻しました（版の履歴は残っています）');
 }
 
-// 添削する範囲（ブロック編集になっていなければ、先に変える）
+// 添削する範囲（編集モードになっていなければ、先に変える）
 async function prepareAi() {
   if (!S.pages.length) return null;
   if (flowEd) await closeFlowEditor(true);
@@ -4103,7 +4103,7 @@ async function exportPdf(opts = {}) {
     return true;
   } catch (err) {
     console.error(err);
-    say(`書き出しに失敗しました: ${err.message}`);
+    say(`保存に失敗しました: ${err.message}`);
     setSaved('');
     return false;
   }
@@ -4181,7 +4181,7 @@ function togglePageNo() {
   say(S.pageNo ? 'ページ番号を入れました（下の真ん中・書き出しや印刷にも入ります）' : 'ページ番号を外しました');
 }
 
-// ブロック編集の文字と、文字の書き込み
+// 編集モードの文字と、文字の書き込み
 function* editableTexts() {
   for (const f of Object.values(S.flows)) for (const u of textUnits(f)) yield { f, obj: u.t, key: 'text' };
   for (const p of S.pages) for (const a of p.anns) if ((a.type === 'text' || a.type === 'note') && typeof a.text === 'string') yield { obj: a, key: 'text' };

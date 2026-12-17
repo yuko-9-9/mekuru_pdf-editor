@@ -481,6 +481,19 @@ body.empty .stage::after { display: none; }
 .fbar .fsep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--line); }
 .fbar .fstyle { height: 30px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); padding: 0 4px; font-size: 13px; cursor: pointer; }
 .fbar .icon-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.fpop {
+  position: absolute; right: -2px; top: calc(100% + 8px); z-index: 7; display: grid; gap: 6px; padding: 10px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-m); cursor: default; min-width: 260px;
+}
+.fpop.above { top: auto; bottom: calc(100% + 8px); }
+.fpop-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+.fpop-row > span { width: 64px; color: var(--ink-2); font-weight: 600; }
+.fpop-row > b { min-width: 34px; text-align: center; font-size: 12px; }
+.chip { height: 26px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); font-size: 12px; color: var(--ink); cursor: pointer; }
+.chip:hover { border-color: var(--accent); color: var(--accent); }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.fblock.hard { border-top: 2px dashed rgba(15, 118, 110, .55); border-top-left-radius: 0; border-top-right-radius: 0; }
+.fblock.hard::before { content: '改ページ'; position: absolute; left: 0; top: -18px; font-size: 10px; font-weight: 700; color: var(--accent); background: var(--panel); padding: 0 4px; border-radius: 3px; pointer-events: none; }
 .ftext.sel { outline: 1.5px solid var(--accent); outline-offset: 1px; }
 #thumbList li.drop-to { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .fmark { position: absolute; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 2px; z-index: 2; }
@@ -661,3 +674,14 @@ body.ai-open .stage { margin-right: 340px; }
   .guide-nav { padding: 12px 16px 14px; }
   .guide-nav .btn span { display: inline; }
 }
+
+/* ページ番号（画面での見え方。書き出し・印刷にも同じ位置で入る） */
+#pageNos { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+#pageNos span { position: absolute; left: 0; right: 0; text-align: center; line-height: 1; color: #555; font-family: system-ui, sans-serif; transform: translateY(-50%); }
+/* 置き換え */
+.dialog.replace { width: min(440px, calc(100vw - 24px)); }
+.rep-field { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.rep-field input { height: 34px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 14px; color: var(--ink); background: var(--panel); }
+.rep-field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rep-info { min-height: 18px; margin: 6px 0 0 92px; font-size: 12px; color: var(--accent); font-weight: 600; }
+@media print { body > *:not(#printFrame) { display: none !important; } }

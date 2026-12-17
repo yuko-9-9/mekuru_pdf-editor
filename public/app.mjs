@@ -126,6 +126,7 @@ async function saveNow() {
       cur: S.cur,
       zoom: S.zoom,
       selected: [...S.selected],
+      pageNo: !!S.pageNo,
     });
     setSaved('自動保存済み');
   } catch (err) {
@@ -157,6 +158,7 @@ async function restore() {
   S.cur = Math.max(0, Math.min(Math.trunc(Number(sess.cur)) || 0, S.pages.length - 1));
   S.zoom = sess.zoom;
   S.selected = new Set(sess.selected);
+  S.pageNo = !!sess.pageNo;
   setSaved('前回の続きから');
   return true;
 }
@@ -339,6 +341,7 @@ function afterRender(item) {
   drawOverlay();
   if (editing) placeEditor();
   drawFlowLayer();
+  drawPageNos();
   if (flowEd) placeFlowEditor();
   $('convertFlowBtn').hidden = !!item.flowOf;
   $('revertFlowBtn').hidden = !item.flowOf;
@@ -1196,13 +1199,19 @@ function wrapBlock(b) {
   let offset = 0;
   for (const para of b.text.split('\n')) {
     let line = '', start = offset, pos = offset;
+    // 箇条書き・番号付きの行は、2行目以降を記号のぶん字下げする
+    const m = para.match(LIST_RE);
+    const ind = m && para.length > m[0].length ? Math.min(b.w * 0.4, width(m[0])) : 0;
+    const first = out.length;
+    const lim = () => (out.length > first ? b.w - ind : b.w);
+    const push = (o) => out.push(out.length > first ? { ...o, ind } : o);
     for (const tok of para.match(TOKEN_RE) || []) {
-      const fits = width(line + tok.trimEnd()) <= b.w + 0.01;
+      const fits = width(line + tok.trimEnd()) <= lim() + 0.01;
       if (!line || fits || NO_START.has(tok[0])) {
         if (!line && !fits && tok.length > 1 && tok.trim()) {
           // 1語で幅を超えるときは文字の途中で折る
           for (const ch of tok) {
-            if (line && width(line + ch) > b.w) { out.push({ s: line, start }); start = pos; line = ''; }
+            if (line && width(line + ch) > lim()) { push({ s: line, start }); start = pos; line = ''; }
             line += ch;
             pos += ch.length;
           }
@@ -1211,23 +1220,54 @@ function wrapBlock(b) {
         line += tok;
       } else if (!tok.trim()) {
         // 折り返しの位置の空白は次の行の頭に持ち越さない
-        out.push({ s: line, start });
+        push({ s: line, start });
         line = '';
         start = pos + tok.length;
       } else {
-        out.push({ s: line, start });
+        push({ s: line, start });
         line = tok;
         start = pos;
       }
       pos += tok.length;
     }
-    out.push({ s: line, start });
+    push({ s: line, start });
     offset += para.length + 1;
   }
   wrapCache.set(key, out);
   return out;
 }
-const lineX = (b, s) => (b.align === 'center' ? b.x + (b.w - textW(b, s)) / 2 : b.align === 'right' ? b.x + b.w - textW(b, s) : b.x);
+const lineX = (b, s, ind = 0) => (b.align === 'center' ? b.x + (b.w - textW(b, s)) / 2 : b.align === 'right' ? b.x + b.w - textW(b, s) : b.x + ind);
+// 箇条書き・番号付きの行の頭
+const LIST_RE = /^([ 　]*)([・•●○■□◆◇▶►※＊*\-–—]|\d+[.)．、]|[(（]\d+[)）]|[①-⑳])([ 　]*)/;
+const NUM_RE = /^([ 　]*)(\d+)([.)．、])([ 　]*)/;
+// 続いている番号付きの行を、1つめの番号から順に振り直す
+function renumber(text) {
+  const ls = text.split('\n');
+  let prev = null;
+  for (let i = 0; i < ls.length; i++) {
+    const m = ls[i].match(NUM_RE);
+    if (m && prev && prev.ind === m[1] && prev.sep === m[3]) {
+      prev.n++;
+      ls[i] = `${m[1]}${prev.n}${m[3]}${m[4]}${ls[i].slice(m[0].length)}`;
+    } else if (m) prev = { ind: m[1], sep: m[3], n: Number(m[2]) };
+    else if (!ls[i].trim()) prev = null; // 空行で番号は区切る（番号を外した行はまたいで続ける）
+  }
+  return ls.join('\n');
+}
+// 箇条書き・番号付きにする（全部の行がそうなら、外す）
+function toggleList(text, kind) {
+  const ls = text.split('\n');
+  const re = kind === 'num' ? NUM_RE : LIST_RE;
+  const all = ls.filter((l) => l.trim()).every((l) => re.test(l));
+  let n = 0;
+  return renumber(ls.map((l) => {
+    const body = l.replace(LIST_RE, '');
+    if (all) return body;
+    if (!l.trim()) return l;
+    n++;
+    return kind === 'num' ? `${n}. ${body}` : `・${body}`;
+  }).join('\n'));
+}
 
 // 帯（元のPDFを横に切った1枚の絵と、その上の直せる文字）の高さと、文字が増えた分の伸ばし方
 const BAND_K = 3;
@@ -1306,7 +1346,7 @@ function flowLayoutRaw(f) {
   f.blocks.forEach((b, bi) => {
     const page = () => parts[parts.length - 1];
     // 元のページの区切り。前のページから文字があふれてページが増えているときは、区切らずにそのまま続ける
-    if (b.breakBefore && page().length && (b.pg == null || parts.length - 1 < b.pg)) newPage();
+    if (page().length && (b.hardBreak || (b.breakBefore && (b.pg == null || parts.length - 1 < b.pg)))) newPage();
     // ページの頭では前との間をあけない（文書の最初のブロックだけは元の余白を残す）
     let gap = page().length || bi === 0 ? b.gap || 0 : 0;
     // ふつうの段落の帯を直したら、文字として流し込む（長くなったら次のページへ続く）
@@ -1383,7 +1423,10 @@ function drawLines(ctx, p, scale) {
   ctx.fillStyle = b.color || '#000000';
   for (let i = p.from; i < p.to; i++) {
     const s = p.lines[i].s.replace(/\s+$/, '');
-    ctx.fillText(s, lineX(b, s) * scale, (p.top + (i - p.from + 0.5) * lh) * scale);
+    const x = lineX(b, s, p.lines[i].ind);
+    const yy = (p.top + (i - p.from + 0.5) * lh) * scale;
+    ctx.fillText(s, x * scale, yy);
+    if (b.underline && s) ctx.fillRect(x * scale, yy + b.size * 0.62 * scale, textW(b, s) * scale, Math.max(1, b.size * 0.06 * scale));
   }
 }
 const drawTextFrag = (ctx, fr, scale) => drawLines(ctx, placements(fr)[0], scale);
@@ -1449,7 +1492,7 @@ function markRects(item) {
         for (let i = p.from; i < p.to; i++) {
           const L = p.lines[i];
           const ls = L.start, le = L.start + L.s.length;
-          const x0 = lineX(b, L.s.replace(/\s+$/, ''));
+          const x0 = lineX(b, L.s.replace(/\s+$/, ''), L.ind);
           const yTop = p.top + (i - p.from) * lh + (lh - b.size * 1.2) / 2;
           if (m.start === m.end) {
             if (m.start >= ls && m.start <= le && !(m.start === le && i + 1 < p.to && p.lines[i + 1].start === le)) {
@@ -1650,6 +1693,22 @@ async function analyzePage(item) {
       const r = pick(0), g = pick(1), bl = pick(2);
       for (let y = y1; y < y2; y++) for (let x = x1; x < x2; x++) { const p = (y * PW + x) * 4; bx[p] = r; bx[p + 1] = g; bx[p + 2] = bl; }
     }
+    // 行のすぐ左にある小さな点（図形で描かれた箇条書きの「・」）は、文字の「•」として取り込み、下地から消す
+    if (!LIST_RE.test(l.str)) {
+      let bx1 = PW, bx2 = -1, by1 = PH, by2 = -1;
+      const X1 = clampX((l.x1 - l.size * 1.6) * k), X2 = clampX((l.x1 - l.size * 0.1) * k);
+      for (let y = y1; y < y2; y++) {
+        for (let x = X1; x < X2; x++) {
+          if (dark(bx, (y * PW + x) * 4)) { bx1 = Math.min(bx1, x); bx2 = Math.max(bx2, x); by1 = Math.min(by1, y); by2 = Math.max(by2, y); }
+        }
+      }
+      const bw = (bx2 - bx1 + 1) / k, bh = (by2 - by1 + 1) / k;
+      if (bx2 >= 0 && bw < l.size * 0.6 && bh < l.size * 0.6 && bw > l.size * 0.1 && bh > l.size * 0.1 && Math.abs(bw - bh) < l.size * 0.25) {
+        for (let y = by1 - 2; y <= by2 + 2; y++) for (let x = bx1 - 2; x <= bx2 + 2; x++) { const p = (clampY(y) * PW + clampX(x)) * 4; bx[p] = bx[p + 1] = bx[p + 2] = 255; }
+        l.str = `• ${l.str}`;
+        l.x1 = bx1 / k;
+      }
+    }
   }
   bare.ctx.putImageData(bimg, 0, 0);
   // フォント名で太さがわからない行は、線の太さがほかの行よりはっきり太いときだけ太字とみなす
@@ -1681,6 +1740,40 @@ async function analyzePage(item) {
     for (; x > 0 && x < PW - 1; x += dir) if (!sameCol((y * PW + x) * 4, ref)) return x / k;
     return null;
   };
+
+  // 字と字の間をあけた見出し（「履　歴　書」など）は、ばらばらの文字として取れるので1行にまとめる。
+  // 間に罫線があるもの（表の隣のマス）や、長い行どうし（段組み）はまとめない
+  {
+    const short = (l) => l.str.replace(/\s/g, '').length <= 4;
+    const borderIn = (x1, x2, ya, yb) => {
+      for (let x = clampX(x1 * k); x < clampX(x2 * k); x++) {
+        let n = 0;
+        const Y1 = clampY(ya * k), Y2 = clampY(yb * k);
+        for (let y = Y1; y < Y2; y++) if (dark(bx, (y * PW + x) * 4)) n++;
+        if (n > (Y2 - Y1) * 0.6) return true;
+      }
+      return false;
+    };
+    lines.sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      for (let j = i + 1; j < lines.length; j++) {
+        const r = lines[j];
+        if (r.y1 > l.y2) break;
+        if (Math.abs(r.base - l.base) > l.size * 0.2 || Math.abs(r.size - l.size) > l.size * 0.1 || r.x1 <= l.x2) continue;
+        const gap = r.x1 - l.x2;
+        if (gap > l.size * 5 || !(short(l) || short(r)) || l.bold !== r.bold) continue;
+        if (lines.some((o) => o !== l && o !== r && Math.abs(o.base - l.base) < l.size * 0.3 && o.x1 > l.x2 && o.x1 < r.x1)) continue;
+        if (borderIn(l.x2 + 0.5, r.x1 - 0.5, l.y1, l.y2)) continue;
+        l.str = `${l.str}${'　'.repeat(Math.max(1, Math.round(gap / l.size)))}${r.str}`;
+        l.x2 = r.x2;
+        l.y1 = Math.min(l.y1, r.y1);
+        l.y2 = Math.max(l.y2, r.y2);
+        lines.splice(j, 1);
+        j = i;
+      }
+    }
+  }
 
   // 行を段落にまとめる（すぐ上の行と、書式がそろっていて横に重なり、間が近いもの）
   lines.sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
@@ -1781,7 +1874,8 @@ async function analyzePage(item) {
       const pad = Math.min(4, Math.max(1.5, (g.x1 - L) * 0.8));
       const need = Math.max(...ls.map((l) => textW(t, l.str.trim()))) + 1;
       const cw = Rr - L, mx = (g.x1 + g.x2) / 2;
-      const centered = ls.every((l) => Math.abs((l.x1 + l.x2) / 2 - (L + Rr) / 2) < 3) && g.x1 - L > size * 1.5;
+      // 字間をあけた見出しは右に少し余白が残るので、中央寄せの見分けは文字の大きさに合わせてゆるめる
+      const centered = ls.every((l) => Math.abs((l.x1 + l.x2) / 2 - (L + Rr) / 2) < Math.max(3, size * 0.8)) && g.x1 - L > size * 1.5;
       const right = ls.every((l) => Math.abs(l.x2 - g.x2) < 2) && Rr - g.x2 < (inCell ? 8 : 3) && g.x1 - L > cw * 0.4;
       if (centered) { t.align = 'center'; t.x = L + pad; t.w = cw - pad * 2; }
       else if (right) { t.align = 'right'; t.w = g.x2 - (L + pad); t.x = L + pad; }
@@ -1797,6 +1891,14 @@ async function analyzePage(item) {
       t.boxes = ls.map((l) => ({ x: l.x1 - 1, y: l.y1 - y1 - 0.5, w: l.x2 - l.x1 + 2, h: l.y2 - l.y1 + 1 }));
       t.bottom = g.y2 - y1;
       band.texts.push(t);
+    }
+    // 同じ高さに並ぶ文字どうしは、枠が重ならないよう右の文字の手前までにする
+    for (const t of band.texts) {
+      const right = band.texts.filter((o) => o !== t && o.x > t.x + 1 && Math.abs(o.y0 - t.y0) < t.size).map((o) => o.x);
+      if (right.length) {
+        t.w = Math.max(textW(t, t.text.split('\n')[0]) + 1, Math.min(t.w, Math.min(...right) - 4 - t.x));
+        t.n0 = wrapBlock(t).length;
+      }
     }
     // 文字が増えたときに下地を伸ばす高さ（罫線をまたがない、いちばん何もない行）
     for (const t of band.texts) {
@@ -1980,7 +2082,11 @@ async function setTextStyle(patch) {
     t.bold = patch.level !== 'p';
     t.lh = patch.level === 'p' ? Math.max(1.5, Math.min(1.9, t.lh)) : Math.min(t.lh, 1.45);
   }
-  if ('bold' in patch) t.bold = patch.bold;
+  for (const k of ['bold', 'align', 'lh', 'font', 'underline']) if (k in patch) t[k] = patch[k];
+  if ('list' in patch) {
+    t.text = toggleList(t.text, patch.list);
+    f.marks = (f.marks || []).filter((m) => m.bid !== t.id);
+  }
   if ('size' in patch) t.size = patch.size;
   if ('color' in patch) t.color = patch.color;
   if (t.orig != null) t.restyled = true;
@@ -2256,6 +2362,54 @@ function blockBtn(icon, title, fn) {
   b.removeAttribute('title');
   return b;
 }
+// 書式・間隔・改ページの小さなパネル
+let fmtOpen = null;
+function formatPop(f, b, u) {
+  const pop = document.createElement('div');
+  pop.className = 'fpop';
+  pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const row = (label, ...items) => {
+    const r = document.createElement('div');
+    r.className = 'fpop-row';
+    const l = document.createElement('span');
+    l.textContent = label;
+    r.append(l, ...items);
+    pop.append(r);
+  };
+  const chip = (text, on, fn, tip) => {
+    const c = document.createElement('button');
+    c.type = 'button';
+    c.className = 'chip';
+    c.textContent = text;
+    c.setAttribute('aria-pressed', String(!!on));
+    if (tip) c.dataset.tip = tip;
+    c.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    return c;
+  };
+  if (u) {
+    const al = u.align || 'left';
+    row('配置', chip('左', al === 'left', () => setTextStyle({ align: 'left' })), chip('中央', al === 'center', () => setTextStyle({ align: 'center' })), chip('右', al === 'right', () => setTextStyle({ align: 'right' })));
+    const lh = Math.round(u.lh * 100) / 100;
+    row('行間', ...[1.2, 1.5, 1.8, 2.2].map((v) => chip(String(v), Math.abs(lh - v) < 0.06, () => setTextStyle({ lh: v }))));
+    row('書体', chip('ゴシック', u.font !== 'serif', () => setTextStyle({ font: 'sans' })), chip('明朝', u.font === 'serif', () => setTextStyle({ font: 'serif' })),
+      chip('下線', u.underline, () => setTextStyle({ underline: !u.underline })));
+  }
+  row('上の間隔', chip('−', false, () => setGap(b.id, -4), 'せまく'), (() => { const n = document.createElement('b'); n.textContent = `${Math.round(b.gap || 0)}pt`; return n; })(), chip('＋', false, () => setGap(b.id, 4), 'ひろく'));
+  row('改ページ', chip(b.hardBreak ? 'このブロックから次のページ（外す）' : 'このブロックから次のページにする', b.hardBreak, () => toggleHardBreak(b.id)));
+  return pop;
+}
+async function toggleHardBreak(id) {
+  const f = flowOf(curItem());
+  const b = f?.blocks.find((x) => x.id === id);
+  if (!b) return;
+  commit();
+  b.hardBreak = !b.hardBreak;
+  await refreshFlow(f);
+  // 動いた先のページを見せる
+  const part = flowLayout(f).findIndex((pg) => pg.some((fr) => fr.b.id === id));
+  if (stack && part >= 0) scrollToPart(f, part, true);
+  say(b.hardBreak ? '改ページを入れました（このブロックから次のページ）' : '改ページを外しました');
+}
 const sep = () => { const i = document.createElement('i'); i.className = 'fsep'; return i; };
 // ブロック編集では、文書のページを縦につなげて表示する（ページをまたいでドラッグできるように）
 const STACK_GAP = 16;
@@ -2372,6 +2526,7 @@ function drawFlowLayer() {
       const vx = b.type === 'band' ? Math.max(4, (f.left ?? 56) - 8) : b.x - pad;
       const vw = b.type === 'band' ? Math.min(f.W - 4, (f.right ?? f.W - 56) + 8) - vx : b.w + pad * 2;
       Object.assign(d.style, { left: `${vx * z}px`, top: `${oy + fr.y * z}px`, width: `${vw * z}px`, height: `${fr.h * z}px` });
+      if (b.hardBreak && (fr.from == null || fr.from === 0) && !fr.c0) d.classList.add('hard');
       if (sel.has(b.id)) d.classList.add('sel');
       if (sel.size > 1 && sel.has(b.id)) d.classList.add('multi');
       if (flowEd?.blk === b) d.classList.add('editing');
@@ -2414,17 +2569,22 @@ function drawFlowLayer() {
             const bold = blockBtn('bold', '太字（⌘B）', () => setTextStyle({ bold: !u.bold }));
             bold.setAttribute('aria-pressed', String(!!u.bold));
             bar.append(lv, bold);
+            const ul = blockBtn('list', '箇条書き（Enterで次の項目、空のままEnterで終わり）', () => setTextStyle({ list: 'bullet' }));
+            const ol = blockBtn('list-num', '番号付きリスト（番号は自動で振り直し）', () => setTextStyle({ list: 'num' }));
+            const lines = u.text.split('\n').filter((l) => l.trim());
+            ul.setAttribute('aria-pressed', String(lines.length > 0 && lines.every((l) => LIST_RE.test(l) && !NUM_RE.test(l))));
+            ol.setAttribute('aria-pressed', String(lines.length > 0 && lines.every((l) => NUM_RE.test(l))));
+            bar.append(ul, ol);
             if (blockRank(f, b) < Infinity) bar.append(blockBtn('section', '見出しの下までまとめて選ぶ（まとめてコピー・複製・移動）', () => selectSection(b.id)));
-            bar.append(sep());
           }
+          const fm = blockBtn('format', '書式・間隔・改ページ', () => { fmtOpen = fmtOpen === b.id ? null : b.id; drawFlowLayer(); });
+          fm.setAttribute('aria-pressed', String(fmtOpen === b.id));
+          bar.append(fm, sep());
           bar.append(
             blockBtn('up', '前へ（Alt+↑）', () => moveBlockBy(b.id, -1)),
             blockBtn('down', '後ろへ（Alt+↓）', () => moveBlockBy(b.id, 1)),
             blockBtn('page-up', '前のページへ移す', () => moveToPage(b.id, -1)),
             blockBtn('page-down', '次のページへ移す', () => moveToPage(b.id, 1)),
-            sep(),
-            blockBtn('gap-less', `上との間隔をせまく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, -4)),
-            blockBtn('gap-more', `上との間隔をひろく（いま ${Math.round(b.gap || 0)}pt）`, () => setGap(b.id, 4)),
             sep(),
             blockBtn('page-plus', 'この下に段落を足す', () => addBlockAfter(b.id)),
             blockBtn('copy', '複製（⌘D）', () => duplicateBlock(b.id)),
@@ -2434,6 +2594,7 @@ function drawFlowLayer() {
         }
         if (oy + fr.y * z < 44) bar.classList.add('below');
         d.append(bar);
+        if (fmtOpen === b.id && sel.size === 1) { const fp = formatPop(f, b, selectedUnit()); if (bar.classList.contains('below')) fp.classList.add('above'); d.append(fp); }
       }
       if (b.type === 'img' && b.id === S.selBlock && sel.size === 1) {
         const h = document.createElement('span');
@@ -2721,8 +2882,39 @@ async function closeFlowEditor(save = true) {
   }
   if (S.flows[f.id]) await refreshFlow(f);
 }
+// リストの行で Enter：次の項目の記号・番号を自動で入れる。中身が空の項目で Enter・Backspace：記号を外す
+function editorSet(value, caret) {
+  flowEditor.value = value;
+  flowEditor.setSelectionRange(caret, caret);
+  flowEditor.dispatchEvent(new Event('input'));
+}
+function listKey(e) {
+  const v = flowEditor.value, a = flowEditor.selectionStart, z = flowEditor.selectionEnd;
+  if (a !== z || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const ls = v.lastIndexOf('\n', a - 1) + 1;
+  let le = v.indexOf('\n', a);
+  if (le < 0) le = v.length;
+  const line = v.slice(ls, le);
+  const m = line.match(LIST_RE);
+  if (!m) return false;
+  const rest = line.slice(m[0].length);
+  if (e.key === 'Enter' && !e.shiftKey) {
+    if (!rest.trim()) { editorSet(renumber(v.slice(0, ls) + v.slice(ls + m[0].length)), ls); return true; }
+    const n = line.match(NUM_RE);
+    const next = n ? `${n[1]}${Number(n[2]) + 1}${n[3]}${n[4] || ' '}` : `${m[1]}${m[2]}${m[3]}`;
+    const out = renumber(`${v.slice(0, a)}\n${next}${v.slice(a)}`);
+    editorSet(out, a + 1 + next.length);
+    return true;
+  }
+  if (e.key === 'Backspace' && a === ls + m[0].length) {
+    editorSet(renumber(v.slice(0, ls) + v.slice(ls + m[0].length)), ls);
+    return true;
+  }
+  return false;
+}
 flowEditor.addEventListener('keydown', (e) => {
   e.stopPropagation();
+  if ((e.key === 'Enter' || e.key === 'Backspace') && listKey(e)) { e.preventDefault(); return; }
   const mod = e.metaKey || e.ctrlKey;
   if (e.key === 'Escape' || (mod && e.key === 'Enter')) { e.preventDefault(); closeFlowEditor(true); }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); closeFlowEditor(true).then(exportPdf); }
@@ -3293,6 +3485,10 @@ async function buildPdf(indices) {
         placeImage(t.img, a.x, a.y, t.w, t.h);
       }
     }
+    if (S.pageNo) {
+      const t = await textImage(out, pageNoText(i), 10, '#555555', false);
+      placeImage(t.img, 0.5 - t.w / 2 / DW, (DH - 22 - t.h / 2) / DH, t.w, t.h);
+    }
   }
   return out.save();
 }
@@ -3325,6 +3521,141 @@ async function extractPdf() {
     console.error(err);
     say(`抽出に失敗しました: ${err.message}`);
   }
+}
+
+/* ----- 印刷・置換・文字数・ページ番号 ----- */
+async function printPdf() {
+  if (!S.pages.length) return say('先にPDFを開いてください');
+  closeEditor(true);
+  if (flowEd) await closeFlowEditor(true);
+  say('印刷の準備をしています…');
+  try {
+    const bytes = await buildPdf(S.pages.map((_, i) => i));
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    $('printFrame')?.remove();
+    const fr = document.createElement('iframe');
+    fr.id = 'printFrame';
+    fr.title = '印刷用';
+    fr.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+    fr.addEventListener('load', () => window.setTimeout(() => {
+      try {
+        fr.contentWindow.focus();
+        fr.contentWindow.print();
+        say('');
+      } catch {
+        // 印刷画面を出せないブラウザーでは、別タブでPDFを開く（そこから印刷）
+        window.open(url, '_blank');
+        say('別のタブでPDFを開きました。そこから印刷してください');
+      }
+    }, 300));
+    fr.src = url;
+    document.body.append(fr);
+  } catch (err) {
+    console.error(err);
+    say(`印刷の準備に失敗しました: ${err.message}`);
+  }
+}
+
+const pageNoText = (i) => `${i + 1} / ${S.pages.length}`;
+function drawPageNos() {
+  const box = $('pageNos');
+  box.replaceChildren();
+  $('pageNoBtn').querySelector('span').textContent = S.pageNo ? 'ページ番号を外す' : 'ページ番号を入れる';
+  if (!S.pageNo || !S.pages.length) return;
+  const put = (i, top) => {
+    const n = document.createElement('span');
+    n.textContent = pageNoText(i);
+    n.style.top = `${top}px`;
+    n.style.fontSize = `${10 * S.zoom}px`;
+    box.append(n);
+  };
+  if (stack) {
+    stack.tops.forEach((t, part) => {
+      const i = S.pages.findIndex((p) => p.flowOf === stack.fid && p.part === part);
+      if (i >= 0) put(i, t + stack.ph - 22 * S.zoom);
+    });
+  } else put(S.cur, view.H - 22 * S.zoom);
+}
+function togglePageNo() {
+  S.pageNo = !S.pageNo;
+  drawPageNos();
+  scheduleSave();
+  say(S.pageNo ? 'ページ番号を入れました（下の真ん中・書き出しや印刷にも入ります）' : 'ページ番号を外しました');
+}
+
+// ブロック編集の文字と、文字の書き込み
+function* editableTexts() {
+  for (const f of Object.values(S.flows)) for (const u of textUnits(f)) yield { f, obj: u.t, key: 'text' };
+  for (const p of S.pages) for (const a of p.anns) if ((a.type === 'text' || a.type === 'note') && typeof a.text === 'string') yield { obj: a, key: 'text' };
+}
+const countIn = (text, q) => (q ? text.split(q).length - 1 : 0);
+function openReplace() {
+  if (!S.pages.length) return say('先にPDFを開いてください');
+  const d = $('replaceDialog');
+  const sel = flowEd ? flowEditor.value.slice(flowEditor.selectionStart, flowEditor.selectionEnd) : '';
+  if (sel && !sel.includes('\n')) $('repFind').value = sel;
+  else if (!$('repFind').value) $('repFind').value = $('searchInput').value.trim();
+  updateReplaceInfo();
+  d.showModal();
+  $('repFind').select();
+}
+function updateReplaceInfo() {
+  const q = $('repFind').value;
+  let n = 0;
+  for (const e of editableTexts()) n += countIn(e.obj[e.key], q);
+  const hasPlain = S.pages.some((p) => !p.flowOf);
+  $('repInfo').textContent = !q ? '' : n ? `${n}か所 見つかりました` : '見つかりません';
+  $('repNote').hidden = !hasPlain;
+  $('repGo').disabled = !n;
+}
+async function doReplace() {
+  const q = $('repFind').value, w = $('repWith').value;
+  if (!q) return;
+  commit();
+  let n = 0;
+  const touched = new Set();
+  for (const e of editableTexts()) {
+    const c = countIn(e.obj[e.key], q);
+    if (!c) continue;
+    n += c;
+    e.obj[e.key] = e.obj[e.key].split(q).join(w);
+    if (e.f) {
+      touched.add(e.f);
+      if (e.f.marks?.length) e.f.marks = e.f.marks.filter((m) => m.bid !== e.obj.id);
+    }
+  }
+  $('replaceDialog').close();
+  if (touched.size) {
+    for (const f of touched) { syncFlowPages(f.id); refreshFlowThumbs(f.id); }
+    await renderAll();
+  } else render();
+  scheduleSave();
+  say(`${n}か所を置き換えました（⌘Z で元に戻せます）`);
+}
+
+const countChars = (t) => t.replace(/\s/g, '').length;
+async function showCount() {
+  if (!S.pages.length) return say('先にPDFを開いてください');
+  let all = 0;
+  for (const p of S.pages) {
+    const f = p.flowOf && flowOf(p);
+    if (f) continue;
+    const tc = await (await getPage(p)).getTextContent();
+    all += countChars(tc.items.map((it) => it.str).join(''));
+    for (const a of p.anns) if (a.type === 'text') all += countChars(a.text || '');
+  }
+  for (const f of Object.values(S.flows)) for (const u of textUnits(f)) all += countChars(u.t.text);
+  const cur = curItem();
+  let here = 0;
+  const f = flowOf(cur);
+  if (f) {
+    const sel = new Set(S.tool === 'block' ? selectedIds(f) : []);
+    if (sel.size) {
+      for (const u of textUnits(f)) if (sel.has(u.blk.id)) here += countChars(u.t.text);
+      return say(`文字数（空白・改行を除く）　選んだブロック ${here.toLocaleString()}字 ／ 全体 ${all.toLocaleString()}字`);
+    }
+  }
+  say(`文字数（空白・改行を除く）　全体 ${all.toLocaleString()}字・${S.pages.length}ページ`);
 }
 
 function saveAnns() {
@@ -3655,6 +3986,15 @@ on('leaveSave', 'click', async () => {
   else $('leaveDialog').close();
 });
 on('blankPageBtn', 'click', needDoc(addBlankPage));
+on('printBtn', 'click', needDoc(printPdf));
+on('replaceBtn', 'click', needDoc(openReplace));
+on('countBtn', 'click', needDoc(showCount));
+on('pageNoBtn', 'click', needDoc(togglePageNo));
+on('repFind', 'input', updateReplaceInfo);
+on('repCancel', 'click', () => $('replaceDialog').close());
+on('repGo', 'click', doReplace);
+on('repWith', 'keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!$('repGo').disabled) doReplace(); } });
+on('repFind', 'keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('repWith').focus(); } });
 on('dupPageBtn', 'click', needDoc(() => duplicatePage(S.cur)));
 on('imageBtn', 'click', needDoc(() => $('imgInput').click()));
 on('imgInput', 'change', (e) => {
@@ -3809,6 +4149,8 @@ window.addEventListener('keydown', (e) => {
   // 書き出し・開くは、入力欄にいても効かせる
   if (mod && k === 's') { e.preventDefault(); document.activeElement?.blur?.(); exportPdf(); return; }
   if (mod && k === 'o') { e.preventDefault(); $('openInput').click(); return; }
+  if (mod && k === 'p' && S.pages.length) { e.preventDefault(); document.activeElement?.blur?.(); printPdf(); return; }
+  if (mod && (k === 'h' || (e.altKey && e.code === 'KeyF')) && S.pages.length) { e.preventDefault(); openReplace(); return; }
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isComposing) return;
   if (k === 'escape' && !markPop.hidden) { closeMarkPop(); return; }
@@ -3909,4 +4251,12 @@ restore()
   .catch((err) => { console.error(err); render(); });
 // 動作確認用（?debug のときだけ）
 document.querySelector('.canvas-area').addEventListener('scroll', () => syncCurFromScroll(), { passive: true });
-if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock, textUnits };
+// ページの外（灰色のところ）を押したら、ブロックの選択を外す
+document.querySelector('.canvas-area').addEventListener('pointerdown', (e) => {
+  if (S.tool !== 'block' || !e.target.isConnected) return;
+  const path = e.composedPath();
+  if (path.some((n) => n.id === 'pageWrap' || n.id === 'searchResults' || n.classList?.contains('viewbar') || n.classList?.contains('hint'))) return;
+  if (flowEd) closeFlowEditor(true);
+  else if (S.selBlock) { S.selBlock = null; selRange = null; fmtOpen = null; drawFlowLayer(); }
+});
+if (location.search.includes('debug')) window.__mekuru = { S, flowLayout, wrapBlock, textUnits, buildPdf };

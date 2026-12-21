@@ -335,6 +335,16 @@
   </div>
 </dialog>
 
+<dialog id="doneDialog" class="dialog leave">
+  <h2>編集を終わりますか？</h2>
+  <p class="dialog-sub"><span id="doneSum"></span>直した内容はこのブラウザーに自動で保存されています。PDFのファイルにも残すときは「保存して終わる」を押してください。</p>
+  <div class="dialog-actions">
+    <button id="doneCancel" type="button" class="btn">編集を続ける</button>
+    <button id="doneLater" type="button" class="btn">あとで保存する</button>
+    <button id="doneSave" type="button" class="btn primary"><svg><use href="#i-save"/></svg><span>保存して終わる</span></button>
+  </div>
+</dialog>
+
 <dialog id="overwriteDialog" class="dialog leave">
   <h2>元のファイルに上書きしますか？</h2>
   <p class="dialog-sub">「<b id="owName"></b>」を、いまの内容で置き換えます。編集モードしたページは、文字が画像として入ります（元の文字データは残りません）。このファイルへの上書きの確認は今回だけです。</p>

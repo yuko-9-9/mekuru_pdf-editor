@@ -11,6 +11,7 @@ const notice = $('notice');
 const status = $('status');
 
 let uid = 1;
+let editStart = null; // 編集モードに入ったときの中身（「終わる」で直したかどうかを見る）
 const S = {
   docs: [], // { id, name, bytes, pdf, lib }
   pages: [], // { key, docId, num, rot, anns: [] }
@@ -1102,7 +1103,8 @@ async function pageLines(pdfPage, vp) {
   const tc = await pdfPage.getTextContent();
   const runs = [];
   for (const it of tc.items) {
-    if (!it.str || !it.str.trim()) continue;
+    // 空白だけの断片は捨てるが、直前の断片のあとに空白があったことは覚えておく（「1. 目的」の空白が消えないように）
+    if (!it.str || !it.str.trim()) { if (it.str && runs.length) runs[runs.length - 1].sp = true; continue; }
     // 画面上（回転を反映した座標）で横書きになっている文字だけを対象にする
     const [a, b, c, d, e, f] = pdfjs.Util.transform(vp.transform, it.transform);
     if (!(a > 0) || Math.abs(b) > 0.02 * a || Math.abs(c) > 0.02 * a) continue;
@@ -1116,7 +1118,8 @@ async function pageLines(pdfPage, vp) {
     // 日本語のフォントは pdf.js が「monospace」と報告することがあるので、等幅とみなさない
     const cjk = /[\u3000-\u9fff\uff00-\uffef]/.test(it.str);
     const fixedFont = font === 'mono' && cjk ? (/mincho|明朝|serif/.test(fam) ? 'serif' : 'sans') : font;
-    runs.push({ x1, y1, x2, y2, str: it.str, size, font: fixedFont, fontName: it.fontName, base: f });
+    // pdf.js は日本語フォントの中黒「・」を「‧」（U+2027）として返すことがあるので戻す
+    runs.push({ x1, y1, x2, y2, str: it.str.replace(/\u2027/g, '・'), size, font: fixedFont, fontName: it.fontName, base: f });
   }
   // 同じ高さに並んでいて間が近い断片は、1行にまとめる
   runs.sort((p, q) => (Math.abs(p.y1 - q.y1) > p.size * 0.3 ? p.y1 - q.y1 : p.x1 - q.x1));
@@ -1124,8 +1127,9 @@ async function pageLines(pdfPage, vp) {
   for (const r of runs) {
     const last = lines[lines.length - 1];
     if (last && Math.abs(last.y1 - r.y1) < r.size * 0.3 && r.x1 - last.x2 < r.size * 1.2 && r.x1 >= last.x1) {
-      const gap = r.x1 - last.x2 > r.size * 0.25 && !/\s$/.test(last.str) ? ' ' : '';
+      const gap = (r.x1 - last.x2 > r.size * 0.25 || last.sp) && !/\s$/.test(last.str) && r.x1 - last.x2 > -r.size * 0.1 ? ' ' : '';
       last.str += gap + r.str;
+      last.sp = r.sp;
       last.x2 = Math.max(last.x2, r.x2);
       last.y1 = Math.min(last.y1, r.y1);
       last.y2 = Math.max(last.y2, r.y2);
@@ -1354,12 +1358,32 @@ function flowLayoutRaw(f) {
   const parts = [[]];
   let y = f.m.t;
   const newPage = () => { parts.push([]); y = f.m.t; };
+  // 見出しは、次のブロックの頭と同じページに置く（ページの最後に見出しだけが残らないように）
+  const body = bodySize(f);
+  const headText = (b) => {
+    const t = b.type === 'text' ? b : b.type === 'band' && b.texts.length === 1 ? b.texts[0] : null;
+    if (!t || !t.text.trim()) return false;
+    const r = t.size / body;
+    const lv = t.level || (r > 1.07 || (t.bold && r > 0.99) ? 'h' : 'p');
+    return lv !== 'p' && wrapBlock(t).length <= 2;
+  };
+  const headH = (b) => {
+    if (b.type === 'text') return b.size * b.lh;
+    if (b.type !== 'band') return b.h;
+    const L = bandLayout(b);
+    return L.splits.find((v) => v > 1) ?? L.h;
+  };
   f.blocks.forEach((b, bi) => {
     const page = () => parts[parts.length - 1];
     // 元のページの区切り。前のページから文字があふれてページが増えているときは、区切らずにそのまま続ける
     if (page().length && (b.hardBreak || (b.breakBefore && (b.pg == null || parts.length - 1 < b.pg)))) newPage();
     // ページの頭では前との間をあけない（文書の最初のブロックだけは元の余白を残す）
     let gap = page().length || bi === 0 ? b.gap || 0 : 0;
+    const next = f.blocks[bi + 1];
+    if (page().length && next && !next.hardBreak && headText(b)) {
+      const need = gap + blockH(b) + (next.gap || 0) + headH(next);
+      if (y + need > bottom + 0.5 && need - gap <= bottom - f.m.t) { newPage(); gap = 0; }
+    }
     // ふつうの段落の帯を直したら、文字として流し込む（長くなったら次のページへ続く）
     const pt = b.type === 'band' && b.plain && b.texts[0] && edited(b.texts[0]) ? b.texts[0] : null;
     // 表などの帯が入りきらないときは、行と行のあいだで分けて、続きを次のページへ送る
@@ -1374,7 +1398,9 @@ function flowLayoutRaw(f) {
           y += gap + h - c0;
           break;
         }
-        const c = L.splits.filter((v) => v > c0 + 1 && v - c0 <= room + 0.5).pop();
+        let c = L.splits.filter((v) => v > c0 + 1 && v - c0 <= room + 0.5).pop();
+        // 表の頭の1行（見出しの行）だけがページの最後に残るときは、表ごと次のページへ送る
+        if (c != null && c0 === 0 && page().length && c === L.splits.find((v) => v > 1)) c = null;
         if (c == null) {
           if (page().length) { newPage(); gap = 0; continue; }
           page().push(c0 ? { b, y: y + gap, h: h - c0, c0, c1: h } : { b, y: y + gap, h });
@@ -1999,6 +2025,8 @@ async function convertToFlow(indices) {
     // 画面のフォントで少し長くなって、元より1ページ増えてしまうときは、下の余白を少し詰める
     while (flowLayout(f).length > chain.length && f.m.b > 4) f.m.b -= 1;
     S.flows[f.id] = f;
+    // 編集モードの「終わる」で、変換したときの中身と比べられるようにしておく
+    if (editStart) editStart[f.id] = editSig({ [f.id]: 1 })[f.id];
     // 元のページを取り除き、その場所に編集モードのページを入れる
     const at = S.pages.indexOf(chain[0].item);
     const keys = new Set(chain.map((x) => x.item.key));
@@ -2074,8 +2102,14 @@ const selectedUnit = () => {
 // 見出しの大きさは、その文書の本文の大きさをもとに決める
 const LEVELS = { h1: ['大見出し', 1.75], h2: ['中見出し', 1.4], h3: ['小見出し', 1.15], p: ['本文', 1] };
 function bodySize(f) {
-  const xs = textUnits(f).map((u) => u.t).filter((t) => !t.level || t.level === 'p').map((t) => t.size);
-  return xs.length ? median(xs) : 10.5;
+  // 文字数で重みをつけた中央値（表のマスのような短い文字がたくさんあっても、長い本文の大きさを選ぶ）
+  const xs = textUnits(f).map((u) => u.t).filter((t) => !t.level || t.level === 'p')
+    .map((t) => [t.size, Math.max(1, t.text.replace(/\s/g, '').length)]).sort((a, b) => a[0] - b[0]);
+  if (!xs.length) return 10.5;
+  const half = xs.reduce((n, x) => n + x[1], 0) / 2;
+  let acc = 0;
+  for (const [size, n] of xs) if ((acc += n) >= half) return size;
+  return xs[xs.length - 1][0];
 }
 function levelOf(f, t) {
   if (t.level) return t.level;
@@ -2104,10 +2138,26 @@ async function setTextStyle(patch) {
   }
   if ('size' in patch) t.size = patch.size;
   if ('color' in patch) t.color = patch.color;
+  if ('indent' in patch) {
+    // 左の余白：元の位置からずらした量。右の端はそのままで、幅を詰める
+    if (t.x0 == null) { t.x0 = t.x; t.w0 = t.w; }
+    const lim = indentRange(f, t);
+    t.indent = Math.max(lim[0], Math.min(lim[1], patch.indent));
+    t.x = t.x0 + t.indent;
+    t.w = t.w0 - t.indent;
+  }
   if (t.orig != null) t.restyled = true;
   await refreshFlow(f);
 }
 
+// 左の余白をずらせる範囲（pt）。表のマスの中では元の位置より左へは出さない
+function indentRange(f, t) {
+  const x0 = t.x0 ?? t.x, w0 = t.w0 ?? t.w;
+  const blk = findText(f, t.id)?.blk;
+  const inCell = blk && blk.type === 'band' && !blk.plain;
+  const min = inCell ? 0 : Math.min(0, (f.left ?? 56) - x0);
+  return [min, Math.max(0, w0 - t.size * 4)];
+}
 function newTextBlock(f, ref) {
   const units = textUnits(f).map((u) => u.t).filter((t) => !t.bold);
   const t = ref?.type === 'text' ? ref : [...f.blocks].reverse().find((b) => b.type === 'text') || units[units.length - 1];
@@ -2836,6 +2886,14 @@ function formatPop(f, b, u) {
     row('配置', chip('左', al === 'left', () => setTextStyle({ align: 'left' })), chip('中央', al === 'center', () => setTextStyle({ align: 'center' })), chip('右', al === 'right', () => setTextStyle({ align: 'right' })));
     const lh = Math.round(u.lh * 100) / 100;
     row('行間', ...[1.2, 1.5, 1.8, 2.2].map((v) => chip(String(v), Math.abs(lh - v) < 0.06, () => setTextStyle({ lh: v }))));
+    const ind = u.indent || 0, step = u.size;
+    const lim = indentRange(f, u);
+    const val = document.createElement('b');
+    val.textContent = Math.abs(ind) < 0.5 ? 'なし' : `${ind > 0 ? '' : '−'}${Math.round(Math.abs(ind) / step * 2) / 2}字`;
+    row('左の余白',
+      chip('−', false, () => setTextStyle({ indent: Math.max(lim[0], ind - step) }), '1字ぶん左へ'), val,
+      chip('＋', false, () => setTextStyle({ indent: Math.min(lim[1], ind + step) }), '1字ぶん右へ（字下げ）'),
+      ...(Math.abs(ind) >= 0.5 ? [chip('元に戻す', false, () => setTextStyle({ indent: 0 }))] : []));
     row('書体', chip('ゴシック', u.font !== 'serif', () => setTextStyle({ font: 'sans' })), chip('明朝', u.font === 'serif', () => setTextStyle({ font: 'serif' })),
       chip('下線', u.underline, () => setTextStyle({ underline: !u.underline })));
   }
@@ -3199,7 +3257,7 @@ flowLayer.addEventListener('pointerdown', (e) => {
   if (e.target.closest('.fgrip')) {
     flowLayer.setPointerCapture(e.pointerId);
     if (!inSel) { S.selBlock = b.id; selRange = null; }
-    fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false };
+    fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, part: el.dataset.part };
     return;
   }
   // 選んであるブロックをもう一度押す・ダブルクリックで直す
@@ -3216,7 +3274,7 @@ flowLayer.addEventListener('pointerdown', (e) => {
   drawFlowLayer();
   // そのままドラッグしても並べ替えられるようにする
   flowLayer.setPointerCapture(e.pointerId);
-  fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, soft: true };
+  fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, soft: true, part: el.dataset.part };
 });
 // ドラッグ中に上下の端に近づいたら、自動でスクロールする
 let autoScroll = 0;
@@ -3233,6 +3291,20 @@ function dragAutoScroll(e) {
     dragMove(last);
   }, 30);
 }
+// 動かしているブロックの中身（ページの絵の、その部分）を枠の中に写して、何を動かしているか見えるようにする
+function addDragGhost(x, f) {
+  const sheet = $('flowStack').children[Number(x.dataset.part)];
+  if (!sheet || !stack) return;
+  const k = sheet.width / parseFloat(sheet.style.width);
+  const top = parseFloat(x.style.top) - offY(f, Number(x.dataset.part)), left = parseFloat(x.style.left);
+  const w = parseFloat(x.style.width), h = parseFloat(x.style.height);
+  const c = document.createElement('canvas');
+  c.className = 'fghost';
+  c.width = Math.max(1, Math.round(w * k));
+  c.height = Math.max(1, Math.round(h * k));
+  c.getContext('2d').drawImage(sheet, left * k, top * k, w * k, h * k, 0, 0, c.width, c.height);
+  x.prepend(c);
+}
 function dragMove(e) {
   const z = S.zoom;
   const dy = layerY(e) - fdrag.y0;
@@ -3242,7 +3314,15 @@ function dragMove(e) {
   // 左のページ一覧の上に持っていったら、そのページへ移す
   const li = thumbUnder(e, f);
   document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x !== li && x.classList.remove('drop-to'));
-  for (const x of els) { x.classList.add('dragging'); x.style.transform = `translateY(${dy}px)`; }
+  // ページをまたいだブロックは、つかんだ切れ端だけをカーソルについて動かし、残りの切れ端は薄くしてその場に置いておく
+  // （全部を同じだけずらすと、別のページの切れ端まで動いて、どこへ動かしているのか分からなくなる）
+  for (const x of els) {
+    const rest = x.dataset.id === fdrag.b.id && fdrag.part != null && x.dataset.part !== fdrag.part;
+    x.classList.toggle('drag-rest', rest);
+    x.classList.toggle('dragging', !rest);
+    x.style.transform = rest ? '' : `translateY(${dy}px)`;
+    if (!rest && !x.querySelector('.fghost')) addDragGhost(x, f);
+  }
   if (li) {
     li.classList.add('drop-to');
     fdrag.page = S.pages.find((p) => p.key === li.dataset.key);
@@ -3836,6 +3916,8 @@ function setTool(name) {
     closeMarkPop();
   }
   const restack = (S.tool === 'block') !== (name === 'block') && !!flowOf(curItem());
+  // 編集モードに入ったときの中身を覚えておく（「終わる」で、直したかどうかを見るため）
+  if (name === 'block' && S.tool !== 'block') editStart = editSig();
   S.tool = name;
   if (S.colors[name]) S.color = S.colors[name];
   document.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === name)));
@@ -4002,7 +4084,7 @@ async function buildPdf(indices) {
       }
     }
     if (S.pageNo) {
-      const t = await textImage(out, pageNoText(i), 10, '#555555', false);
+      const t = await textImage(out, pageNoText(indices.indexOf(i), indices.length), 10, '#555555', false);
       placeImage(t.img, 0.5 - t.w / 2 / DW, (DH - 22 - t.h / 2) / DH, t.w, t.h);
     }
   }
@@ -4154,7 +4236,7 @@ async function printPdf() {
   }
 }
 
-const pageNoText = (i) => `${i + 1} / ${S.pages.length}`;
+const pageNoText = (i, n = S.pages.length) => `${i + 1} / ${n}`;
 function drawPageNos() {
   const box = $('pageNos');
   box.replaceChildren();
@@ -4708,7 +4790,36 @@ document.addEventListener('click', (e) => {
 });
 
 on('undoBtn', 'click', undo);
-on('flowDoneBtn', 'click', () => setTool('select'));
+// 編集モードの「終わる」：直したところがあれば、保存するか確かめてから終わる
+function editSig(ids) {
+  const out = {};
+  for (const f of Object.values(S.flows)) {
+    if (ids && !(f.id in ids)) continue;
+    out[f.id] = JSON.stringify(f.blocks.map((b) => [b.id, b.gap, b.hardBreak, b.w, b.src, b.type === 'band' ? b.texts : b.text, b.type === 'text' && [b.size, b.bold, b.level, b.align, b.lh, b.font, b.underline, b.color]]));
+  }
+  return out;
+}
+async function finishEditing() {
+  if (flowEd) await closeFlowEditor(true);
+  const start = editStart || {};
+  const now = editSig(start);
+  const isEdited = (u) => u.t.orig == null || edited(u.t);
+  // 前からあったページは中身を比べ、編集モードに入ってからブロックにしたページは直した文字があるかで見る
+  const changed = Object.keys(start).some((id) => now[id] !== start[id])
+    || Object.values(S.flows).some((f) => !(f.id in start) && textUnits(f).some(isEdited));
+  if (!changed) { setTool('select'); return; }
+  const n = Object.values(S.flows).reduce((k, f) => k + textUnits(f).filter(isEdited).length, 0);
+  $('doneSum').textContent = n ? `直した文字は ${n} か所です。` : '';
+  $('doneDialog').showModal();
+}
+on('flowDoneBtn', 'click', finishEditing);
+on('doneCancel', 'click', () => $('doneDialog').close());
+on('doneLater', 'click', () => { $('doneDialog').close(); setTool('select'); say('編集を終わりました（内容はこのブラウザーに保存されています）'); });
+on('doneSave', 'click', async () => {
+  $('doneDialog').close();
+  const ok = await exportPdf();
+  if (ok) { setTool('select'); say('保存して、編集を終わりました'); }
+});
 on('redoBtn', 'click', redo);
 on('prevBtn', 'click', () => goPage(S.cur - 1));
 on('nextBtn', 'click', () => goPage(S.cur + 1));

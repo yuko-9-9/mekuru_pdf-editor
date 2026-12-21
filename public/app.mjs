@@ -1102,7 +1102,8 @@ async function pageLines(pdfPage, vp) {
   const tc = await pdfPage.getTextContent();
   const runs = [];
   for (const it of tc.items) {
-    if (!it.str || !it.str.trim()) continue;
+    // 空白だけの断片は捨てるが、直前の断片のあとに空白があったことは覚えておく（「1. 目的」の空白が消えないように）
+    if (!it.str || !it.str.trim()) { if (it.str && runs.length) runs[runs.length - 1].sp = true; continue; }
     // 画面上（回転を反映した座標）で横書きになっている文字だけを対象にする
     const [a, b, c, d, e, f] = pdfjs.Util.transform(vp.transform, it.transform);
     if (!(a > 0) || Math.abs(b) > 0.02 * a || Math.abs(c) > 0.02 * a) continue;
@@ -1116,7 +1117,8 @@ async function pageLines(pdfPage, vp) {
     // 日本語のフォントは pdf.js が「monospace」と報告することがあるので、等幅とみなさない
     const cjk = /[\u3000-\u9fff\uff00-\uffef]/.test(it.str);
     const fixedFont = font === 'mono' && cjk ? (/mincho|明朝|serif/.test(fam) ? 'serif' : 'sans') : font;
-    runs.push({ x1, y1, x2, y2, str: it.str, size, font: fixedFont, fontName: it.fontName, base: f });
+    // pdf.js は日本語フォントの中黒「・」を「‧」（U+2027）として返すことがあるので戻す
+    runs.push({ x1, y1, x2, y2, str: it.str.replace(/\u2027/g, '・'), size, font: fixedFont, fontName: it.fontName, base: f });
   }
   // 同じ高さに並んでいて間が近い断片は、1行にまとめる
   runs.sort((p, q) => (Math.abs(p.y1 - q.y1) > p.size * 0.3 ? p.y1 - q.y1 : p.x1 - q.x1));
@@ -1124,8 +1126,9 @@ async function pageLines(pdfPage, vp) {
   for (const r of runs) {
     const last = lines[lines.length - 1];
     if (last && Math.abs(last.y1 - r.y1) < r.size * 0.3 && r.x1 - last.x2 < r.size * 1.2 && r.x1 >= last.x1) {
-      const gap = r.x1 - last.x2 > r.size * 0.25 && !/\s$/.test(last.str) ? ' ' : '';
+      const gap = (r.x1 - last.x2 > r.size * 0.25 || last.sp) && !/\s$/.test(last.str) && r.x1 - last.x2 > -r.size * 0.1 ? ' ' : '';
       last.str += gap + r.str;
+      last.sp = r.sp;
       last.x2 = Math.max(last.x2, r.x2);
       last.y1 = Math.min(last.y1, r.y1);
       last.y2 = Math.max(last.y2, r.y2);
@@ -1354,12 +1357,32 @@ function flowLayoutRaw(f) {
   const parts = [[]];
   let y = f.m.t;
   const newPage = () => { parts.push([]); y = f.m.t; };
+  // 見出しは、次のブロックの頭と同じページに置く（ページの最後に見出しだけが残らないように）
+  const body = bodySize(f);
+  const headText = (b) => {
+    const t = b.type === 'text' ? b : b.type === 'band' && b.texts.length === 1 ? b.texts[0] : null;
+    if (!t || !t.text.trim()) return false;
+    const r = t.size / body;
+    const lv = t.level || (r > 1.07 || (t.bold && r > 0.99) ? 'h' : 'p');
+    return lv !== 'p' && wrapBlock(t).length <= 2;
+  };
+  const headH = (b) => {
+    if (b.type === 'text') return b.size * b.lh;
+    if (b.type !== 'band') return b.h;
+    const L = bandLayout(b);
+    return L.splits.find((v) => v > 1) ?? L.h;
+  };
   f.blocks.forEach((b, bi) => {
     const page = () => parts[parts.length - 1];
     // 元のページの区切り。前のページから文字があふれてページが増えているときは、区切らずにそのまま続ける
     if (page().length && (b.hardBreak || (b.breakBefore && (b.pg == null || parts.length - 1 < b.pg)))) newPage();
     // ページの頭では前との間をあけない（文書の最初のブロックだけは元の余白を残す）
     let gap = page().length || bi === 0 ? b.gap || 0 : 0;
+    const next = f.blocks[bi + 1];
+    if (page().length && next && !next.hardBreak && headText(b)) {
+      const need = gap + blockH(b) + (next.gap || 0) + headH(next);
+      if (y + need > bottom + 0.5 && need - gap <= bottom - f.m.t) { newPage(); gap = 0; }
+    }
     // ふつうの段落の帯を直したら、文字として流し込む（長くなったら次のページへ続く）
     const pt = b.type === 'band' && b.plain && b.texts[0] && edited(b.texts[0]) ? b.texts[0] : null;
     // 表などの帯が入りきらないときは、行と行のあいだで分けて、続きを次のページへ送る
@@ -1374,7 +1397,9 @@ function flowLayoutRaw(f) {
           y += gap + h - c0;
           break;
         }
-        const c = L.splits.filter((v) => v > c0 + 1 && v - c0 <= room + 0.5).pop();
+        let c = L.splits.filter((v) => v > c0 + 1 && v - c0 <= room + 0.5).pop();
+        // 表の頭の1行（見出しの行）だけがページの最後に残るときは、表ごと次のページへ送る
+        if (c != null && c0 === 0 && page().length && c === L.splits.find((v) => v > 1)) c = null;
         if (c == null) {
           if (page().length) { newPage(); gap = 0; continue; }
           page().push(c0 ? { b, y: y + gap, h: h - c0, c0, c1: h } : { b, y: y + gap, h });
@@ -2074,8 +2099,14 @@ const selectedUnit = () => {
 // 見出しの大きさは、その文書の本文の大きさをもとに決める
 const LEVELS = { h1: ['大見出し', 1.75], h2: ['中見出し', 1.4], h3: ['小見出し', 1.15], p: ['本文', 1] };
 function bodySize(f) {
-  const xs = textUnits(f).map((u) => u.t).filter((t) => !t.level || t.level === 'p').map((t) => t.size);
-  return xs.length ? median(xs) : 10.5;
+  // 文字数で重みをつけた中央値（表のマスのような短い文字がたくさんあっても、長い本文の大きさを選ぶ）
+  const xs = textUnits(f).map((u) => u.t).filter((t) => !t.level || t.level === 'p')
+    .map((t) => [t.size, Math.max(1, t.text.replace(/\s/g, '').length)]).sort((a, b) => a[0] - b[0]);
+  if (!xs.length) return 10.5;
+  const half = xs.reduce((n, x) => n + x[1], 0) / 2;
+  let acc = 0;
+  for (const [size, n] of xs) if ((acc += n) >= half) return size;
+  return xs[xs.length - 1][0];
 }
 function levelOf(f, t) {
   if (t.level) return t.level;
@@ -4002,7 +4033,7 @@ async function buildPdf(indices) {
       }
     }
     if (S.pageNo) {
-      const t = await textImage(out, pageNoText(i), 10, '#555555', false);
+      const t = await textImage(out, pageNoText(indices.indexOf(i), indices.length), 10, '#555555', false);
       placeImage(t.img, 0.5 - t.w / 2 / DW, (DH - 22 - t.h / 2) / DH, t.w, t.h);
     }
   }
@@ -4154,7 +4185,7 @@ async function printPdf() {
   }
 }
 
-const pageNoText = (i) => `${i + 1} / ${S.pages.length}`;
+const pageNoText = (i, n = S.pages.length) => `${i + 1} / ${n}`;
 function drawPageNos() {
   const box = $('pageNos');
   box.replaceChildren();

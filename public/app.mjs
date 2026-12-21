@@ -11,6 +11,7 @@ const notice = $('notice');
 const status = $('status');
 
 let uid = 1;
+let editStart = null; // 編集モードに入ったときの中身（「終わる」で直したかどうかを見る）
 const S = {
   docs: [], // { id, name, bytes, pdf, lib }
   pages: [], // { key, docId, num, rot, anns: [] }
@@ -2024,6 +2025,8 @@ async function convertToFlow(indices) {
     // 画面のフォントで少し長くなって、元より1ページ増えてしまうときは、下の余白を少し詰める
     while (flowLayout(f).length > chain.length && f.m.b > 4) f.m.b -= 1;
     S.flows[f.id] = f;
+    // 編集モードの「終わる」で、変換したときの中身と比べられるようにしておく
+    if (editStart) editStart[f.id] = editSig({ [f.id]: 1 })[f.id];
     // 元のページを取り除き、その場所に編集モードのページを入れる
     const at = S.pages.indexOf(chain[0].item);
     const keys = new Set(chain.map((x) => x.item.key));
@@ -3867,6 +3870,8 @@ function setTool(name) {
     closeMarkPop();
   }
   const restack = (S.tool === 'block') !== (name === 'block') && !!flowOf(curItem());
+  // 編集モードに入ったときの中身を覚えておく（「終わる」で、直したかどうかを見るため）
+  if (name === 'block' && S.tool !== 'block') editStart = editSig();
   S.tool = name;
   if (S.colors[name]) S.color = S.colors[name];
   document.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === name)));
@@ -4739,7 +4744,36 @@ document.addEventListener('click', (e) => {
 });
 
 on('undoBtn', 'click', undo);
-on('flowDoneBtn', 'click', () => setTool('select'));
+// 編集モードの「終わる」：直したところがあれば、保存するか確かめてから終わる
+function editSig(ids) {
+  const out = {};
+  for (const f of Object.values(S.flows)) {
+    if (ids && !(f.id in ids)) continue;
+    out[f.id] = JSON.stringify(f.blocks.map((b) => [b.id, b.gap, b.hardBreak, b.w, b.src, b.type === 'band' ? b.texts : b.text, b.type === 'text' && [b.size, b.bold, b.level, b.align, b.lh, b.font, b.underline, b.color]]));
+  }
+  return out;
+}
+async function finishEditing() {
+  if (flowEd) await closeFlowEditor(true);
+  const start = editStart || {};
+  const now = editSig(start);
+  const isEdited = (u) => u.t.orig == null || edited(u.t);
+  // 前からあったページは中身を比べ、編集モードに入ってからブロックにしたページは直した文字があるかで見る
+  const changed = Object.keys(start).some((id) => now[id] !== start[id])
+    || Object.values(S.flows).some((f) => !(f.id in start) && textUnits(f).some(isEdited));
+  if (!changed) { setTool('select'); return; }
+  const n = Object.values(S.flows).reduce((k, f) => k + textUnits(f).filter(isEdited).length, 0);
+  $('doneSum').textContent = n ? `直した文字は ${n} か所です。` : '';
+  $('doneDialog').showModal();
+}
+on('flowDoneBtn', 'click', finishEditing);
+on('doneCancel', 'click', () => $('doneDialog').close());
+on('doneLater', 'click', () => { $('doneDialog').close(); setTool('select'); say('編集を終わりました（内容はこのブラウザーに保存されています）'); });
+on('doneSave', 'click', async () => {
+  $('doneDialog').close();
+  const ok = await exportPdf();
+  if (ok) { setTool('select'); say('保存して、編集を終わりました'); }
+});
 on('redoBtn', 'click', redo);
 on('prevBtn', 'click', () => goPage(S.cur - 1));
 on('nextBtn', 'click', () => goPage(S.cur + 1));

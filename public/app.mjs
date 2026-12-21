@@ -3233,7 +3233,7 @@ flowLayer.addEventListener('pointerdown', (e) => {
   if (e.target.closest('.fgrip')) {
     flowLayer.setPointerCapture(e.pointerId);
     if (!inSel) { S.selBlock = b.id; selRange = null; }
-    fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false };
+    fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, part: el.dataset.part };
     return;
   }
   // 選んであるブロックをもう一度押す・ダブルクリックで直す
@@ -3250,7 +3250,7 @@ flowLayer.addEventListener('pointerdown', (e) => {
   drawFlowLayer();
   // そのままドラッグしても並べ替えられるようにする
   flowLayer.setPointerCapture(e.pointerId);
-  fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, soft: true };
+  fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, soft: true, part: el.dataset.part };
 });
 // ドラッグ中に上下の端に近づいたら、自動でスクロールする
 let autoScroll = 0;
@@ -3267,6 +3267,20 @@ function dragAutoScroll(e) {
     dragMove(last);
   }, 30);
 }
+// 動かしているブロックの中身（ページの絵の、その部分）を枠の中に写して、何を動かしているか見えるようにする
+function addDragGhost(x, f) {
+  const sheet = $('flowStack').children[Number(x.dataset.part)];
+  if (!sheet || !stack) return;
+  const k = sheet.width / parseFloat(sheet.style.width);
+  const top = parseFloat(x.style.top) - offY(f, Number(x.dataset.part)), left = parseFloat(x.style.left);
+  const w = parseFloat(x.style.width), h = parseFloat(x.style.height);
+  const c = document.createElement('canvas');
+  c.className = 'fghost';
+  c.width = Math.max(1, Math.round(w * k));
+  c.height = Math.max(1, Math.round(h * k));
+  c.getContext('2d').drawImage(sheet, left * k, top * k, w * k, h * k, 0, 0, c.width, c.height);
+  x.prepend(c);
+}
 function dragMove(e) {
   const z = S.zoom;
   const dy = layerY(e) - fdrag.y0;
@@ -3276,7 +3290,15 @@ function dragMove(e) {
   // 左のページ一覧の上に持っていったら、そのページへ移す
   const li = thumbUnder(e, f);
   document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x !== li && x.classList.remove('drop-to'));
-  for (const x of els) { x.classList.add('dragging'); x.style.transform = `translateY(${dy}px)`; }
+  // ページをまたいだブロックは、つかんだ切れ端だけをカーソルについて動かし、残りの切れ端は薄くしてその場に置いておく
+  // （全部を同じだけずらすと、別のページの切れ端まで動いて、どこへ動かしているのか分からなくなる）
+  for (const x of els) {
+    const rest = x.dataset.id === fdrag.b.id && fdrag.part != null && x.dataset.part !== fdrag.part;
+    x.classList.toggle('drag-rest', rest);
+    x.classList.toggle('dragging', !rest);
+    x.style.transform = rest ? '' : `translateY(${dy}px)`;
+    if (!rest && !x.querySelector('.fghost')) addDragGhost(x, f);
+  }
   if (li) {
     li.classList.add('drop-to');
     fdrag.page = S.pages.find((p) => p.key === li.dataset.key);

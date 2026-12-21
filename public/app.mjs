@@ -2138,10 +2138,26 @@ async function setTextStyle(patch) {
   }
   if ('size' in patch) t.size = patch.size;
   if ('color' in patch) t.color = patch.color;
+  if ('indent' in patch) {
+    // 左の余白：元の位置からずらした量。右の端はそのままで、幅を詰める
+    if (t.x0 == null) { t.x0 = t.x; t.w0 = t.w; }
+    const lim = indentRange(f, t);
+    t.indent = Math.max(lim[0], Math.min(lim[1], patch.indent));
+    t.x = t.x0 + t.indent;
+    t.w = t.w0 - t.indent;
+  }
   if (t.orig != null) t.restyled = true;
   await refreshFlow(f);
 }
 
+// 左の余白をずらせる範囲（pt）。表のマスの中では元の位置より左へは出さない
+function indentRange(f, t) {
+  const x0 = t.x0 ?? t.x, w0 = t.w0 ?? t.w;
+  const blk = findText(f, t.id)?.blk;
+  const inCell = blk && blk.type === 'band' && !blk.plain;
+  const min = inCell ? 0 : Math.min(0, (f.left ?? 56) - x0);
+  return [min, Math.max(0, w0 - t.size * 4)];
+}
 function newTextBlock(f, ref) {
   const units = textUnits(f).map((u) => u.t).filter((t) => !t.bold);
   const t = ref?.type === 'text' ? ref : [...f.blocks].reverse().find((b) => b.type === 'text') || units[units.length - 1];
@@ -2870,6 +2886,14 @@ function formatPop(f, b, u) {
     row('配置', chip('左', al === 'left', () => setTextStyle({ align: 'left' })), chip('中央', al === 'center', () => setTextStyle({ align: 'center' })), chip('右', al === 'right', () => setTextStyle({ align: 'right' })));
     const lh = Math.round(u.lh * 100) / 100;
     row('行間', ...[1.2, 1.5, 1.8, 2.2].map((v) => chip(String(v), Math.abs(lh - v) < 0.06, () => setTextStyle({ lh: v }))));
+    const ind = u.indent || 0, step = u.size;
+    const lim = indentRange(f, u);
+    const val = document.createElement('b');
+    val.textContent = Math.abs(ind) < 0.5 ? 'なし' : `${ind > 0 ? '' : '−'}${Math.round(Math.abs(ind) / step * 2) / 2}字`;
+    row('左の余白',
+      chip('−', false, () => setTextStyle({ indent: Math.max(lim[0], ind - step) }), '1字ぶん左へ'), val,
+      chip('＋', false, () => setTextStyle({ indent: Math.min(lim[1], ind + step) }), '1字ぶん右へ（字下げ）'),
+      ...(Math.abs(ind) >= 0.5 ? [chip('元に戻す', false, () => setTextStyle({ indent: 0 }))] : []));
     row('書体', chip('ゴシック', u.font !== 'serif', () => setTextStyle({ font: 'sans' })), chip('明朝', u.font === 'serif', () => setTextStyle({ font: 'serif' })),
       chip('下線', u.underline, () => setTextStyle({ underline: !u.underline })));
   }

@@ -505,7 +505,9 @@ async function renderAll() {
       if (dragFrom < 0) return;
       e.preventDefault();
       e.stopPropagation();
-      const after = e.offsetY > li.clientHeight / 2;
+      // offsetY は中の画像やボタンからの位置になるので、枠の位置から測る
+      const box = li.getBoundingClientRect();
+      const after = e.clientY > box.top + box.height / 2;
       li.classList.toggle('drop-after', after);
       li.classList.toggle('drop-before', !after);
     });
@@ -2296,23 +2298,26 @@ function applyBlockProp(prop, value) {
   setTextStyle({ [prop]: value });
 }
 
+// 一覧にない大きさ（元のPDFの文字など）は、選択肢を足して見せる
+function showSize(size) {
+  const sel = $('sizeSelect');
+  const v = String(size);
+  if (![...sel.options].some((o) => o.value === v)) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = `${v}pt`;
+    sel.append(o);
+  }
+  sel.value = v;
+}
+
 function syncBlockProps() {
   const b = selectedBlock();
   const u = selectedUnit();
   const color = u?.color || S.color;
   document.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.color === color)));
   $('colorPick').value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000';
-  const sel = $('sizeSelect');
-  if (u) {
-    const v = String(u.size);
-    if (![...sel.options].some((o) => o.value === v)) {
-      const o = document.createElement('option');
-      o.value = v;
-      o.textContent = `${v}pt`;
-      sel.append(o);
-    }
-    sel.value = v;
-  }
+  if (u) showSize(u.size);
   $('deleteAnnBtn').disabled = !b;
   document.body.dataset.ctx = b ? (u ? 'text' : 'image') : 'block';
 }
@@ -3205,7 +3210,22 @@ function setCurPart(f, part) {
   $('pageInput').value = String(S.cur + 1);
   markCurrentThumb();
 }
+// 指で触ったときは、スクロールかタップか分かるまで待つ（つまみ・大きさの角だけはすぐ動かす）
+let flowTap = null;
 flowLayer.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' && !e.target.closest('.fgrip, .fresize')) {
+    flowTap = e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
+    return;
+  }
+  flowDown(e);
+});
+flowLayer.addEventListener('pointerup', (e) => {
+  const t = flowTap;
+  flowTap = null;
+  if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10) flowDown(e, true);
+});
+flowLayer.addEventListener('pointercancel', () => { flowTap = null; });
+function flowDown(e, tap = false) {
   if (e.button > 0) return;
   if (S.selAnn) S.selAnn = null;
   const mark = e.target.closest('.fmark');
@@ -3272,10 +3292,11 @@ flowLayer.addEventListener('pointerdown', (e) => {
   if (flowEd) closeFlowEditor(true);
   if (!inSel || dbl) { S.selBlock = b.id; selRange = null; }
   drawFlowLayer();
+  if (tap) return;
   // そのままドラッグしても並べ替えられるようにする
   flowLayer.setPointerCapture(e.pointerId);
   fdrag = { kind: 'move', b, f, y0: layerY(e), moved: false, soft: true, part: el.dataset.part };
-});
+}
 // ドラッグ中に上下の端に近づいたら、自動でスクロールする
 let autoScroll = 0;
 function dragAutoScroll(e) {
@@ -3953,7 +3974,7 @@ function syncProps() {
   document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color === color)));
   $('colorPick').value = color;
   document.querySelectorAll('[data-width]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.width) === width)));
-  $('sizeSelect').value = String(size);
+  showSize(size);
   $('deleteAnnBtn').disabled = !a;
   const tool = a ? a.type : S.tool;
   document.body.dataset.ctx = tool;
@@ -4869,6 +4890,8 @@ window.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
   if (document.querySelector('dialog[open]')) return;
+  const menu = k === 'escape' && !e.isComposing && document.querySelector('.menu[open]');
+  if (menu) { menu.removeAttribute('open'); menu.querySelector('summary').focus(); return; }
   // 書き出し・開くは、入力欄にいても効かせる
   if (mod && k === 's') { e.preventDefault(); document.activeElement?.blur?.(); exportPdf({ as: e.shiftKey }); return; }
   if (mod && k === 'o') { e.preventDefault(); pickOpen(); return; }

@@ -1,8 +1,10 @@
+import * as PDFLib from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
-import { chatPrompt } from './prompt.mjs';
+import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import { chatPrompt } from '../prompt.mjs';
+import { guideSeen, openGuide } from './ui';
 
-pdfjs.GlobalWorkerOptions.workerSrc =
-  'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.2.67/build/pdf.worker.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('pdfCanvas');
@@ -4735,52 +4737,6 @@ on('selClearBtn', 'click', () => {
   updateExtractBtn();
   scheduleSave();
 });
-on('helpBtn', 'click', () => openGuide());
-on('emptyGuideBtn', 'click', () => openGuide(0));
-
-/* ---------- 使い方ガイド（ステップごとに見る） ---------- */
-const guideSteps = [...document.querySelectorAll('.guide-step')];
-let guideAt = 0;
-guideSteps.forEach((st, i) => {
-  const tab = document.createElement('button');
-  tab.type = 'button';
-  tab.textContent = st.dataset.title;
-  tab.addEventListener('click', () => showGuide(i));
-  $('guideTabs').append(tab);
-  const dot = document.createElement('button');
-  dot.type = 'button';
-  dot.setAttribute('aria-label', `${i + 1}. ${st.dataset.title}`);
-  dot.addEventListener('click', () => showGuide(i));
-  $('guideDots').append(dot);
-});
-function showGuide(i) {
-  guideAt = Math.max(0, Math.min(guideSteps.length - 1, i));
-  guideSteps.forEach((st, k) => { st.hidden = k !== guideAt; });
-  [...$('guideTabs').children].forEach((b, k) => b.setAttribute('aria-current', String(k === guideAt)));
-  [...$('guideDots').children].forEach((b, k) => b.setAttribute('aria-current', String(k === guideAt)));
-  $('guideCount').textContent = `${guideAt + 1} / ${guideSteps.length}`;
-  $('guidePrev').disabled = guideAt === 0;
-  const last = guideAt === guideSteps.length - 1;
-  $('guideNext').querySelector('span').textContent = last ? 'はじめる' : '次へ';
-  $('guideTabs').children[guideAt]?.scrollIntoView({ block: 'nearest', inline: 'center' });
-}
-function openGuide(i = guideAt) {
-  showGuide(i);
-  $('guideDialog').showModal();
-  localStorage.setItem('mekuru.guideSeen', '1');
-}
-on('guidePrev', 'click', () => showGuide(guideAt - 1));
-on('guideNext', 'click', () => (guideAt === guideSteps.length - 1 ? $('guideDialog').close() : showGuide(guideAt + 1)));
-on('guideClose', 'click', () => $('guideDialog').close());
-on('guideShortcuts', 'click', () => { $('guideDialog').close(); $('helpDialog').showModal(); });
-$('guideDialog').addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowRight') { e.preventDefault(); showGuide(guideAt + 1); }
-  if (e.key === 'ArrowLeft') { e.preventDefault(); showGuide(guideAt - 1); }
-});
-// 外側（暗い部分）を押したら閉じる
-$('guideDialog').addEventListener('click', (e) => { if (e.target === $('guideDialog')) $('guideDialog').close(); });
-
-on('helpClose', 'click', () => $('helpDialog').close());
 on('openInput', 'change', (e) => withFile(e.target, openFresh));
 // 最初の画面の「サンプルで試す」
 document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', async () => {
@@ -4997,7 +4953,7 @@ updateHistButtons();
 restore()
   .then((ok) => {
     // はじめて来た人には、最初に使い方ガイドを見せる
-    if (!ok && !localStorage.getItem('mekuru.guideSeen')) openGuide(0);
+    if (!ok && !guideSeen()) openGuide(0);
     return ok ? renderAll() : render();
   })
   .catch((err) => { console.error(err); render(); });

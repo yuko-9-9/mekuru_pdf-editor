@@ -1,4 +1,4 @@
-// Cloudflare Worker の入り口。/api/* だけここで受け、ほかは public の画面ファイルをそのまま返す
+// Cloudflare Worker の入り口。/api/* だけここで受け、ほかは組み立てた画面のファイル（dist）を返す
 import { handleProofread } from './proofread.mjs';
 
 export default {

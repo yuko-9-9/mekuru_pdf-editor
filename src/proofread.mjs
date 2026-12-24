@@ -1,7 +1,7 @@
 // AI添削の窓口（/api/proofread）。Cloudflare Worker と手元の server.mjs の両方から使う。
 // 鍵（ANTHROPIC_API_KEY）はサーバー側だけに置き、ブラウザーには出さない。
 import Anthropic from '@anthropic-ai/sdk';
-import { MODES, SCHEMA, SYSTEM, userPrompt } from '../public/prompt.mjs';
+import { MODES, SCHEMA, SYSTEM, userPrompt } from './prompt.mjs';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,

@@ -7,9 +7,10 @@
   "compatibility_flags": ["nodejs_compat"],
   // /api/proofread（AI添削）だけ Worker で受ける。鍵は `npx wrangler secret put ANTHROPIC_API_KEY` で入れる
   "main": "src/worker.mjs",
-  // 画面は組み立て無し。public の画面ファイル（index.html・app.mjs・styles.css）をそのまま配る
+  // 上げる前に画面（React）を dist に組み立てて、それを配る
+  "build": { "command": "npm run build" },
   "assets": {
-    "directory": "./public",
+    "directory": "./dist",
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
   }

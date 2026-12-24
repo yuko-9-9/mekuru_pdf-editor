@@ -8,7 +8,7 @@
 :root {
   --ink: #1d3a44;
   --ink-2: #3f5a63;
-  --muted: #6f878e;
+  --muted: #566e75;
   --line: #d6e4e4;
   --line-2: #b6cbcc;
   --rule: #1d3a44;
@@ -24,7 +24,7 @@
   --accent-2: #12282f;
   --accent-soft: #e2f5f3;
   --accent-rgb: 29, 58, 68;
-  --shu: #d2492f;
+  --shu: #c9432a;
   --shu-2: #b23a22;
   --shu-soft: #fcece7;
   --danger: #c0392b;
@@ -866,4 +866,43 @@ body.flow-on .canvas-area {
   .empty-state h1 { font-size: 29px; }
   .pages { border-right: 0; border-bottom: 1.5px solid var(--rule); }
   .ai-panel { border-left: 0; border-top: 1.5px solid var(--rule); }
+}
+
+/* ---------- 操作しやすさ ---------- */
+/* 検索結果は、ページの下に隠れないように上に出す */
+#searchResults { order: -1; position: sticky; top: 0; z-index: 7; margin: 0 0 14px; }
+.flow-badge { z-index: 7; }
+#searchResults:empty { display: none; }
+#searchResults button { border: 1.5px solid var(--rule); box-shadow: 2px 2px 0 var(--rule); font-weight: 600; }
+.sel-bar { padding: 10px 8px; gap: 4px; }
+.sel-bar #selCount, .sel-bar .link-btn, .page-num { white-space: nowrap; }
+.dialog.leave { max-width: 500px; }
+/* 幅が足りないときは道具を2段にして、色や削除が画面の外に隠れないようにする */
+@media (min-width: 761px) {
+  .toolbar { flex-wrap: wrap; row-gap: 2px; padding-right: 12px; }
+  .stage::after { display: none; }
+}
+@media (min-width: 761px) and (max-width: 1499px) {
+  .toolbar { padding-left: 6px; padding-right: 6px; }
+  .tool-group { padding: 0 3px; }
+  .toolbar button[data-tool], #deleteAnnBtn, .toolbar .insert { min-width: 38px; padding: 0 2px; }
+  .toolbar .cap { letter-spacing: 0; }
+  .props { gap: 5px; }
+  .swatches { gap: 1px; }
+  .widths { gap: 0; }
+  .widths button { width: 26px; }
+}
+/* 指でなぞったらスクロール。書き込みやつまみの上だけは、動かす操作にする */
+#annOverlay[data-tool="select"], #annOverlay[data-tool="retext"], #flowLayer { touch-action: pan-x pan-y; }
+#annOverlay .ann, #annOverlay .handle { touch-action: none; }
+@media (max-width: 760px) {
+  .stage { min-height: 0; }
+  /* 下から出るメニューに、表示バーが重ならないようにする */
+  body:has(.menu[open]) .viewbar { display: none; }
+  .guide-dots button { width: 8px; }
+  .guide-dots button[aria-current="true"] { width: 18px; }
+}
+@media (hover: none) {
+  .thumb-row input { width: 22px; height: 22px; }
+  .swatch { width: 30px; height: 30px; }
 }

@@ -9,6 +9,8 @@
   "main": "src/worker.mjs",
   // 上げる前に画面（React）を dist に組み立てて、それを配る
   "build": { "command": "npm run build" },
+  // main 以外のブランチは、Cloudflare が `wrangler preview` で確認用に出す。中身は空でよいが、この項目が無いと失敗する
+  "previews": {},
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

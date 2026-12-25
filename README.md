@@ -6,12 +6,20 @@
 
 ```sh
 cd mekuru_pdf-editor
-npm start
+npm install
+npm run dev
 ```
 
-ブラウザーで `http://localhost:8123/` を開く。AI添削も手元で試すときは `npm install` のあと `ANTHROPIC_API_KEY=... npm start` で起動する。
+ブラウザーで `http://localhost:8123/` を開く。直すとすぐ画面に反映される。公開するときと同じ組み立てで試すときは `npm start`、型の確認は `npm run check`。AI添削も手元で試すときは `ANTHROPIC_API_KEY=... npm run dev` で起動する。
 
-画面のファイル（`index.html`・`app.mjs`・`styles.css`）は `public/` に置いている。`server.mjs` は手元で `public/` を配るサーバー。AI添削の窓口（`/api/proofread`）は `src/proofread.mjs` にあり、手元のサーバーと Cloudflare Worker（`src/worker.mjs`）の両方から使う。
+画面は React ＋ TypeScript で、Vite で組み立てる。
+
+- `src/client/components/`：画面の部品（上のバー、ツールバー、ダイアログなど）
+- `src/client/ui.ts`：部品と `editor.mjs` の両方から使う、画面の状態
+- `src/client/editor.mjs`：PDFの描画・書き込み・編集モード・保存。React にする前のコードで、id で部品を探して動きをつけている
+- `src/proofread.mjs`：AI添削の窓口（`/api/proofread`）。手元（`dev-api.mjs`）と Cloudflare Worker（`src/worker.mjs`）の両方から使う
+
+React には少しずつ移している。いま React で動くのは使い方ガイドとショートカット一覧。ほかの部品は形だけ React にしてあり、動きは `editor.mjs` が受け持つ。
 
 ## 機能
 
@@ -39,7 +47,7 @@ npm start
 
 ## 公開（Cloudflare Workers）
 
-portfolio・tunagu と同じアカウントの別 Worker として、`public/` をそのまま配る（組み立ては無し）。設定は `wrangler.jsonc`。
+portfolio・tunagu と同じアカウントの別 Worker として、画面を `dist/` に組み立てて配る（`wrangler deploy` のときに自動で `npm run build` が走る）。設定は `wrangler.jsonc`。
 
 - 本番: https://mekuru-pdf-editor.nyarumi.workers.dev （Worker の名前に `_` は使えないので `-`）
 - AI添削の鍵: `npx wrangler secret put ANTHROPIC_API_KEY`（Cloudflare の画面なら Worker → Settings → Variables and Secrets）。知らない人に使われないよう、`MEKURU_PASSCODE` も入れておくと、初めて添削するときに合言葉を聞く。鍵が無いときは、添削ボタンを押すと設定の案内が出るだけで、ほかの機能はそのまま使える

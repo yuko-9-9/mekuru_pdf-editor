@@ -4,9 +4,24 @@
   "type": "module",
   "version": "0.1.0",
   "scripts": {
-    "start": "node server.mjs"
+    "dev": "vite",
+    "build": "vite build",
+    "start": "vite build && vite preview",
+    "check": "tsc"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0"
+    "@anthropic-ai/sdk": "^1.21.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "4.2.67",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }

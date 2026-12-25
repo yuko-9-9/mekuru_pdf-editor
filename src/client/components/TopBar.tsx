@@ -31,7 +31,7 @@ export function TopBar() {
           <div className="menu-list" role="menu">
             <button id="blankPageBtn" type="button" role="menuitem"><svg><use href="#i-page-plus"/></svg><span>白紙のページを追加</span></button>
             <button id="dupPageBtn" type="button" role="menuitem"><svg><use href="#i-copy"/></svg><span>このページを複製</span></button>
-            <button id="convertFlowBtn" type="button" role="menuitem"><svg><use href="#i-blocks"/></svg><span>このページを編集モードにする</span><small>段落ごとに直す・並べ替える</small></button>
+            <button id="convertFlowBtn" type="button" role="menuitem"><svg><use href="#i-blocks"/></svg><span>編集モードにする</span><small>段落ごとに直す・並べ替える</small></button>
             <button id="revertFlowBtn" type="button" role="menuitem" hidden><svg><use href="#i-undo"/></svg><span>編集モードをやめて元に戻す</span><small>ブロックで直した内容は消えます</small></button>
             <button id="extractBtn" type="button" role="menuitem"><svg><use href="#i-extract"/></svg><span>チェックしたページを抽出</span><small>左の一覧でチェック</small></button>
             <hr />

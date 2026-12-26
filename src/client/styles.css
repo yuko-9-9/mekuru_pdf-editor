@@ -43,11 +43,9 @@ body {
   background: var(--bg);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 #root { display: contents; }
+.app { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.4; }
@@ -107,7 +105,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .search input { border: 0; background: none; outline: none; flex: 1; min-width: 0; color: var(--ink); font-size: 13px; }
 #searchInfo { font-size: 11px; white-space: nowrap; }
 .top-actions { display: flex; align-items: center; gap: 8px; }
-body.empty .needs-doc, body.empty .top-center, body.empty .search { display: none; }
+.app.empty .needs-doc, .app.empty .top-center, .app.empty .search { display: none; }
 .btn .short { display: none; }
 .btn.small { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 5px; }
 .btn.small svg { width: 16px; height: 16px; }
@@ -158,7 +156,7 @@ kbd {
   width: 200px; flex: none; display: flex; flex-direction: column;
   background: var(--panel); border-right: 1px solid var(--line);
 }
-body.empty .pages { display: none; }
+.app.empty .pages { display: none; }
 .pages-head {
   display: flex; align-items: baseline; justify-content: space-between;
   padding: 14px 16px 8px; font-weight: 700; font-size: 11px; letter-spacing: .12em; color: var(--muted);
@@ -179,7 +177,10 @@ body.empty .pages { display: none; }
 }
 #thumbList li.drop-before::before { top: -5px; }
 #thumbList li.drop-after::after { bottom: -5px; }
-.thumb-img { position: relative; display: grid; place-items: center; height: 150px; }
+.thumb-img {
+  position: relative; display: grid; place-items: center; height: 150px;
+  overflow-anchor: none; /* 絵が入ったときに、一覧のスクロールが動かないように */
+}
 .thumb-img canvas {
   max-width: 100%; max-height: 150px; min-width: 60px; min-height: 60px; display: block; background: #fff;
   border-radius: 1px; box-shadow: 0 0 0 1px var(--line-2), var(--shadow-s); transition: box-shadow .12s;
@@ -210,7 +211,7 @@ body.empty .pages { display: none; }
   position: relative; z-index: 8;
   overflow-x: auto; scrollbar-width: thin;
 }
-body.empty .toolbar, body.empty .viewbar { display: none; }
+.app.empty .toolbar, .app.empty .viewbar { display: none; }
 .tool-group { display: flex; align-items: center; gap: 1px; padding: 0 5px; flex: none; }
 .tool-group + .tool-group { border-left: 1px solid var(--line); }
 .toolbar button[data-tool], #deleteAnnBtn, .toolbar .insert {
@@ -267,7 +268,7 @@ body.empty .toolbar, body.empty .viewbar { display: none; }
 }
 /* 紙が画面より広いときも、左の端までスクロールできるように、余白で真ん中に置く */
 #pageWrap { position: relative; line-height: 0; flex: none; margin: auto; }
-body.empty #pageWrap { display: none; }
+.app.empty #pageWrap { display: none; }
 #flowStack { display: flex; flex-direction: column; }
 #flowStack[hidden] { display: none; }
 #flowStack canvas { background: #fff; box-shadow: var(--shadow-page); border-radius: 1px; }
@@ -318,7 +319,7 @@ body.empty #pageWrap { display: none; }
   font-size: 12px; color: var(--ink-2);
 }
 .hint[hidden] { display: none; }
-body.empty .hint { display: none; }
+.app.empty .hint { display: none; }
 
 /* ダイアログ */
 .dialog {
@@ -354,7 +355,7 @@ body.empty .hint { display: none; }
 
 /* はじめの画面：机の上に置いた1枚の紙。右下の角がめくれている */
 .empty-state { display: none; }
-body.empty .empty-state {
+.app.empty .empty-state {
   display: flex; flex-direction: column; align-items: stretch;
   margin: auto; width: min(620px, 100%); padding: 40px 0 56px;
 }
@@ -403,7 +404,7 @@ body.empty .empty-state {
 .drop-overlay > div { background: var(--paper); padding: 22px 30px; border-radius: 8px; box-shadow: var(--shadow-m); text-align: center; color: var(--accent); font-weight: 700; }
 .drop-overlay svg { width: 34px; height: 34px; }
 .drop-overlay p { margin: 8px 0 0; }
-body.file-over .drop-overlay { display: grid; }
+.drop-overlay.show { display: grid; }
 
 /* お知らせ（トースト） */
 #notice {
@@ -443,7 +444,7 @@ body.file-over .drop-overlay { display: grid; }
   .page-num { white-space: nowrap; }
   .hint { display: none !important; }
   .help-grid { grid-template-columns: 1fr; }
-  body.empty .empty-state { padding: 20px 4px 32px; }
+  .app.empty .empty-state { padding: 20px 4px 32px; }
   .empty-sheet { padding: 34px 26px 40px; }
   .empty-state h1 { font-size: 27px; }
   .empty-lead { font-size: 13px; }
@@ -484,7 +485,7 @@ body.file-over .drop-overlay { display: grid; }
   content: ""; position: absolute; top: 0; right: 0; width: 32px; height: 61px; z-index: 9; pointer-events: none;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0), var(--panel) 70%);
 }
-body.empty .stage::after { display: none; }
+.app.empty .stage::after { display: none; }
 @media (min-width: 1360px) { .stage::after { display: none; } }
 @media (max-width: 760px) {
   .top-actions { margin-left: auto; }
@@ -754,11 +755,11 @@ body.ai-open .stage { margin-right: 340px; }
 @media print { body > *:not(#printFrame) { display: none !important; } }
 
 /* ブロック編集中は、うっすら色をつけて「編集中」とわかるようにする */
-body.flow-on .canvas-area { background: linear-gradient(rgba(var(--accent-rgb), .07), rgba(var(--accent-rgb), .07)), var(--bg); box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), .3); }
-body.flow-on #flowStack canvas, body.flow-on #pdfCanvas { box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .25), var(--shadow-page); }
+.app.flow-on .canvas-area { background: linear-gradient(rgba(var(--accent-rgb), .07), rgba(var(--accent-rgb), .07)), var(--bg); box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), .3); }
+.app.flow-on #flowStack canvas, .app.flow-on #pdfCanvas { box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .25), var(--shadow-page); }
 .flow-badge { display: none; position: sticky; top: 0; z-index: 9; align-self: center; margin: -16px 0 12px; padding: 5px 6px 5px 12px; border-radius: 6px;
   background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; box-shadow: var(--shadow-m); align-items: center; gap: 8px; line-height: 1.2; }
-body.flow-on:not(.empty) .flow-badge { display: inline-flex; }
+.app.flow-on .flow-badge { display: inline-flex; }
 .flow-badge span { opacity: .85; font-weight: 500; }
 .flow-badge button { border: 0; border-radius: 4px; background: rgba(255, 255, 255, .2); color: #fff; font: inherit; padding: 3px 10px; cursor: pointer; }
 .flow-badge button:hover { background: rgba(255, 255, 255, .32); }
@@ -858,7 +859,7 @@ kbd { background: var(--paper); border: 1.5px solid var(--rule); border-bottom-w
 .ai-run .btn { background: var(--shu); border-color: var(--rule); color: #fff; }
 
 /* 編集モード：方眼の上にうっすら色をのせる */
-body.flow-on .canvas-area {
+.app.flow-on .canvas-area {
   background:
     linear-gradient(rgba(129, 216, 208, .12), rgba(129, 216, 208, .12)),
     linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 22px 22px,

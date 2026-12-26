@@ -1,3 +1,4 @@
+import { editor } from '../editorApi';
 import { openGuide } from '../ui';
 
 // はじめの画面：紙のカードと、できることの一覧
@@ -10,12 +11,12 @@ export function EmptyState() {
         <h1>PDFを開いて、<br />書き込んで、<br />そのまま保存。</h1>
         <p className="empty-lead">この紙の上にPDFをドロップするか、ファイルを選んでください。開いたPDFは、このパソコンの外へは送られません。</p>
         <div className="empty-actions">
-          <button id="emptyOpenBtn" type="button" className="btn primary big"><svg><use href="#i-open"/></svg><span>PDFを選ぶ</span></button>
+          <button id="emptyOpenBtn" type="button" onClick={() => editor.open?.()} className="btn primary big"><svg><use href="#i-open"/></svg><span>PDFを選ぶ</span></button>
           <button id="emptyGuideBtn" type="button" onClick={() => openGuide(0)} className="btn big"><span>使い方を見る</span></button>
         </div>
         <div className="samples" aria-label="サンプルで試す">
           <span>または、サンプルで試す：</span>
-          <button type="button" className="link-btn" data-sample="ohanashikai-kikakusho.pdf" data-name="サンプル_お話し会企画書.pdf">お話し会の企画書</button>
+          <button type="button" className="link-btn" data-sample onClick={() => editor.openSample?.('ohanashikai-kikakusho.pdf', 'サンプル_お話し会企画書.pdf')}>お話し会の企画書</button>
         </div>
       </div>
       <ol className="feature-list">

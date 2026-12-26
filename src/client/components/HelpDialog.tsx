@@ -1,19 +1,11 @@
-import { useEffect, useRef } from 'react';
 import { closeHelp, useUi } from '../ui';
+import { Dialog } from './Dialog';
 
 // ショートカットの一覧
 export function HelpDialog() {
-  const open = useUi().help;
-  const dialog = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const d = dialog.current!;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-
+  const { help } = useUi();
   return (
-    <dialog ref={dialog} id="helpDialog" className="dialog help" onClose={closeHelp}>
+    <Dialog open={help} onClose={closeHelp} id="helpDialog" className="dialog help">
       <h2>使い方とショートカット</h2>
       <div className="help-grid">
         <section>
@@ -61,6 +53,6 @@ export function HelpDialog() {
       </div>
       <p className="dialog-note">Windows では <kbd>⌘</kbd> の代わりに <kbd>Ctrl</kbd>。作業はこのブラウザーに自動保存され、ファイルはどこにも送信されません。</p>
       <div className="dialog-actions"><button type="button" onClick={closeHelp} className="btn primary">閉じる</button></div>
-    </dialog>
+    </Dialog>
   );
 }

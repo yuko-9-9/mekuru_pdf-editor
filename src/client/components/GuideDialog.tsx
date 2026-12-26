@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { closeGuide, openHelp, showGuideStep, useUi } from '../ui';
+import { Dialog } from './Dialog';
 import { guideSteps } from './guideSteps';
 
 const steps = guideSteps(() => {
@@ -12,17 +13,11 @@ export function GuideDialog() {
   const { guide: open, guideStep } = useUi();
   const at = Math.max(0, Math.min(steps.length - 1, guideStep));
   const last = at === steps.length - 1;
-  const dialog = useRef<HTMLDialogElement>(null);
   const tabs = useRef<HTMLElement>(null);
   const next = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    const d = dialog.current!;
-    if (open && !d.open) {
-      d.showModal();
-      next.current!.focus();
-    }
-    if (!open && d.open) d.close();
+    if (open) next.current!.focus();
   }, [open]);
 
   useEffect(() => {
@@ -38,11 +33,11 @@ export function GuideDialog() {
   }
   // 外側（暗い部分）を押したら閉じる
   function onClick(e: MouseEvent) {
-    if (e.target === dialog.current) closeGuide();
+    if (e.target === e.currentTarget) closeGuide();
   }
 
   return (
-    <dialog ref={dialog} id="guideDialog" className="dialog guide" aria-label="使い方ガイド" onClose={closeGuide} onKeyDown={onKeyDown} onClick={onClick}>
+    <Dialog open={open} onClose={closeGuide} id="guideDialog" className="dialog guide" aria-label="使い方ガイド" onKeyDown={onKeyDown} onClick={onClick}>
       <div className="guide-top">
         <span className="guide-kicker">使い方ガイド</span>
         <span id="guideCount" className="guide-count">{`${at + 1} / ${steps.length}`}</span>
@@ -70,6 +65,6 @@ export function GuideDialog() {
         </div>
         <button ref={next} id="guideNext" type="button" className="btn primary" onClick={() => (last ? closeGuide() : go(at + 1))}><span>{last ? 'はじめる' : '次へ'}</span><svg><use href="#i-next"/></svg></button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

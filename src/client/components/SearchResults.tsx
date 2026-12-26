@@ -7,7 +7,7 @@ export function SearchResults() {
   return (
     <div id="searchResults">
       {hits.map((h) => (
-        <button key={h.key} type="button" onClick={() => editor.goPageKey?.(h.key)}>{`${h.page}ページ（${h.count}件）`}</button>
+        <button key={h.id} type="button" onClick={() => editor.goPageId?.(h.id)}>{`${h.page}ページ（${h.count}件）`}</button>
       ))}
     </div>
   );

@@ -18,7 +18,7 @@ import { TopBar } from './components/TopBar';
 import { ViewBar } from './components/ViewBar';
 
 // 画面の骨組み。
-// 上のバー・ツールバー・表示のバー・検索結果・使い方ガイド・ショートカット一覧は React で動く。
+// 上のバー・ツールバー・表示のバー・左のページ一覧・検索結果・使い方ガイド・ショートカット一覧は React で動く。
 // ほかの部品は、まだ editor.mjs が id で探して表示や動きをつけているので、状態を持たせて描き直さないこと
 // （移し終えた部品から React に任せる）
 export function App() {

@@ -19,11 +19,12 @@ const Item = ({ id, icon, note, danger, disabled, onClick, children }: ItemProps
 
 // 「…」メニュー
 function MoreMenu() {
-  const { inFlow, checked, pageNo } = useUi();
+  const { inFlow, pages, page, pageNo } = useUi();
+  const checked = pages.filter((p) => p.checked).length;
   return (
     <Menu className="needs-doc" buttonClass="icon-btn" tip="その他" label="その他" role="menu" button={<svg><use href="#i-more"/></svg>}>
       <Item id="blankPageBtn" icon="page-plus" onClick={() => editor.addBlankPage?.()}>白紙のページを追加</Item>
-      <Item id="dupPageBtn" icon="copy" onClick={() => editor.duplicatePage?.()}>このページを複製</Item>
+      <Item id="dupPageBtn" icon="copy" onClick={() => editor.duplicatePage?.(page - 1)}>このページを複製</Item>
       {inFlow
         ? <Item id="revertFlowBtn" icon="undo" note="ブロックで直した内容は消えます" onClick={() => editor.revertEdit?.()}>編集モードをやめて元に戻す</Item>
         : <Item id="convertFlowBtn" icon="blocks" note="段落ごとに直す・並べ替える" onClick={() => editor.startEdit?.()}>編集モードにする</Item>}

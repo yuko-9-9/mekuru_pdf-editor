@@ -12,18 +12,23 @@ type Editor = {
   saveAs(): void;
   download(): void;
   print(): void;
-  extract(): void; // チェックしたページを別のPDFにする
+  // ページの一覧（index は0から）
+  goPage(index: number): void;
+  goPageId(id: string): void;
+  thumb(id: string): Promise<HTMLCanvasElement>; // ページの小さい絵を描く
+  movePage(from: number, to: number): void;
+  rotatePage(index: number): void;
+  duplicatePage(index: number): void;
+  deletePage(index: number): void;
+  checkPage(id: string, on: boolean): void;
   clearChecked(): void;
-  // ページと表示
-  goPage(index: number): void; // 0から
-  goPageKey(key: string): void;
+  extract(): void; // チェックしたページを別のPDFにする
+  // 表示
   zoomIn(): void;
   zoomOut(): void;
   fitWidth(): void;
   fitPage(): void;
-  rotate(): void;
   addBlankPage(): void;
-  duplicatePage(): void;
   togglePageNo(): void;
   search(text: string): void;
   // 書き込みと編集

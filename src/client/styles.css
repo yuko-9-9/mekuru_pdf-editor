@@ -179,7 +179,10 @@ body.empty .pages { display: none; }
 }
 #thumbList li.drop-before::before { top: -5px; }
 #thumbList li.drop-after::after { bottom: -5px; }
-.thumb-img { position: relative; display: grid; place-items: center; height: 150px; }
+.thumb-img {
+  position: relative; display: grid; place-items: center; height: 150px;
+  overflow-anchor: none; /* 絵が入ったときに、一覧のスクロールが動かないように */
+}
 .thumb-img canvas {
   max-width: 100%; max-height: 150px; min-width: 60px; min-height: 60px; display: block; background: #fff;
   border-radius: 1px; box-shadow: 0 0 0 1px var(--line-2), var(--shadow-s); transition: box-shadow .12s;

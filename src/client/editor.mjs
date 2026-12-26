@@ -188,6 +188,7 @@ async function applyHist(from, to) {
   S.cur = Math.min(st.cur, S.pages.length - 1);
   S.selected = new Set(st.selected);
   S.selAnn = null;
+  for (const id in S.flows) refreshFlowThumbs(id);
   syncUi();
   // 編集モードにする前まで戻したときは、すぐまた変換しないように編集モードを抜ける
   if (S.tool === 'block' && S.pages.some((p) => !p.flowOf)) setTool('select');
@@ -224,7 +225,6 @@ async function openFresh(file) {
   useHandle(nextHandle);
   nextHandle = null;
   S.docs = [doc];
-  thumbCache.clear();
   S.pages = [];
   S.flows = {};
   S.assets = {};
@@ -280,8 +280,8 @@ async function closeDoc() {
   overlay.innerHTML = '';
   canvas.width = canvas.height = 0;
   canvas.style.width = canvas.style.height = '0';
-  $('thumbList').innerHTML = '';
-  setUi({ ...NO_HITS, saved: '' });
+  dropHits();
+  setSaved('');
   render();
 }
 
@@ -336,7 +336,6 @@ function afterRender() {
   drawPageNos();
   if (flowEd) placeFlowEditor();
   syncUi();
-  markCurrentThumb();
 }
 
 function goPage(i) {
@@ -349,7 +348,6 @@ function goPage(i) {
     if (flowEd) closeFlowEditor(true);
     S.cur = i;
     syncUi();
-    markCurrentThumb();
     scrollToPart(sf, S.pages[i].part, true);
     scheduleSave();
     return;
@@ -399,32 +397,17 @@ async function fitTo(mode, draw = true) {
 const fitWidth = (draw) => fitTo('width', draw);
 const fitPage = (draw) => fitTo('page', draw);
 
-// サムネイルは見えたものから描く（ページが多くても重くならないように）
-const thumbObserver = new IntersectionObserver((entries) => {
-  for (const e of entries) {
-    if (!e.isIntersecting) continue;
-    thumbObserver.unobserve(e.target);
-    const item = S.pages.find((p) => p.key === e.target.dataset.key);
-    if (item) renderThumb(e.target, item).catch(() => {});
-  }
-}, { rootMargin: '300px' });
-
-// 描いたサムネイルはページごとに取っておき、並べ替えなどで作り直すときに使い回す
-const thumbCache = new Map(); // key -> { rot, canvas }
-async function renderThumb(li, item) {
-  const hit = thumbCache.get(item.key);
-  if (hit && hit.rot === item.rot) {
-    li.querySelector('canvas').replaceWith(hit.canvas);
-    return;
-  }
+// 左の一覧に出す、ページの小さい絵
+async function thumb(id) {
+  const item = S.pages.find((p) => p.key === id);
+  if (!item) return null;
   const pdfPage = await getPage(item);
   const vp = pdfPage.getViewport({ scale: 0.3, rotation: pageRot(pdfPage, item) });
   const c = document.createElement('canvas');
   c.width = Math.floor(vp.width);
   c.height = Math.floor(vp.height);
   await pdfPage.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-  thumbCache.set(item.key, { rot: item.rot, canvas: c });
-  li.querySelector('canvas')?.replaceWith(c);
+  return c;
 }
 
 function iconBtn(icon, title, fn) {
@@ -438,92 +421,11 @@ function iconBtn(icon, title, fn) {
   return b;
 }
 
-let dragFrom = -1;
+// ページの並びや中身が大きく変わったあとに呼ぶ
 async function renderAll() {
-  staleList = false;
+  dropHits();
+  syncUi();
   await render();
-  const list = $('thumbList');
-  list.innerHTML = '';
-  S.pages.forEach((p, i) => {
-    const li = document.createElement('li');
-    li.dataset.i = String(i);
-    li.dataset.key = p.key;
-    li.draggable = true;
-    li.title = 'クリックで表示・ドラッグで並べ替え';
-    li.innerHTML = '<div class="thumb-img"><canvas></canvas></div><div class="thumb-row"></div>';
-    if (p.anns.length) li.querySelector('.thumb-img').dataset.anns = String(p.anns.length);
-    li.querySelector('.thumb-img').title = p.anns.length ? `書き込み ${p.anns.length}件` : '';
-    const row = li.querySelector('.thumb-row');
-    const label = document.createElement('span');
-    label.textContent = String(i + 1);
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.title = '抽出対象にする';
-    chk.setAttribute('aria-label', `${i + 1}ページを抽出対象にする`);
-    chk.checked = S.selected.has(p.key);
-    chk.addEventListener('click', (e) => e.stopPropagation());
-    chk.addEventListener('change', () => {
-      chk.checked ? S.selected.add(p.key) : S.selected.delete(p.key);
-      syncUi();
-      scheduleSave();
-    });
-    row.append(
-      chk, label,
-      iconBtn('up', '前へ移動', () => movePage(i, i - 1)),
-      iconBtn('down', '後ろへ移動', () => movePage(i, i + 1)),
-      iconBtn('rotate', '回転', () => rotatePage(i)),
-      iconBtn('copy', 'このページを複製', () => duplicatePage(i)),
-      iconBtn('trash', 'このページを削除', () => deletePage(i)),
-    );
-    li.addEventListener('click', () => goPage(i));
-    li.addEventListener('dragstart', (e) => {
-      dragFrom = i;
-      li.classList.add('dragging');
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', String(i));
-    });
-    li.addEventListener('dragend', () => {
-      dragFrom = -1;
-      li.classList.remove('dragging');
-      list.querySelectorAll('.drop-before,.drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
-    });
-    li.addEventListener('dragover', (e) => {
-      if (dragFrom < 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      // offsetY は中の画像やボタンからの位置になるので、枠の位置から測る
-      const box = li.getBoundingClientRect();
-      const after = e.clientY > box.top + box.height / 2;
-      li.classList.toggle('drop-after', after);
-      li.classList.toggle('drop-before', !after);
-    });
-    li.addEventListener('dragleave', () => li.classList.remove('drop-before', 'drop-after'));
-    li.addEventListener('drop', (e) => {
-      if (dragFrom < 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const after = li.classList.contains('drop-after');
-      let to = i + (after ? 1 : 0);
-      if (dragFrom < to) to--;
-      movePage(dragFrom, to);
-    });
-    list.append(li);
-    const cached = thumbCache.get(p.key);
-    if (cached && cached.rot === p.rot) renderThumb(li, p);
-    else thumbObserver.observe(li);
-  });
-  markCurrentThumb();
-  // ページ構成が変わったら、古い検索結果は使えない（検索中なら止める）
-  searchRun++;
-  setUi(NO_HITS);
-}
-
-function markCurrentThumb() {
-  document.querySelectorAll('#thumbList li').forEach((li) => {
-    const on = Number(li.dataset.i) === S.cur;
-    li.classList.toggle('cur', on);
-    if (on) li.scrollIntoView({ block: 'nearest' });
-  });
 }
 
 /* ---------- ページ編集 ---------- */
@@ -624,18 +526,26 @@ async function deletePage(i) {
 
 function clearChecked() {
   S.selected.clear();
-  document.querySelectorAll('#thumbList input[type=checkbox]').forEach((c) => (c.checked = false));
+  syncUi();
+  scheduleSave();
+}
+function checkPage(id, on) {
+  on ? S.selected.add(id) : S.selected.delete(id);
   syncUi();
   scheduleSave();
 }
 
 /* ---------- 検索 ---------- */
 let searchRun = 0;
-const NO_HITS = { searchInfo: '', hits: [] };
+// 検索中なら止めて、結果を消す（ページ構成が変わったら、古い結果は使えない）
+function dropHits() {
+  searchRun++;
+  setUi({ searchInfo: '', hits: [] });
+}
 async function search(text) {
-  const run = ++searchRun;
+  dropHits();
+  const run = searchRun;
   const q = text.trim();
-  setUi(NO_HITS);
   if (!q || !S.pages.length) return;
   setUi({ searchInfo: '検索中…' });
   const hits = [];
@@ -649,7 +559,7 @@ async function search(text) {
     const str = tc.items.map((it) => it.str).join('').toLowerCase();
     let count = 0, at = 0;
     while ((at = str.indexOf(ql, at)) >= 0) { count++; at += ql.length; }
-    if (count) hits.push({ key: p.key, page: i + 1, count });
+    if (count) hits.push({ id: p.key, page: i + 1, count });
   }
   setUi({ searchInfo: hits.length ? `${hits.length}ページ` : 'なし', hits });
   if (hits.length) goPage(hits[0].page - 1);
@@ -949,7 +859,6 @@ function endGesture() {
     a.id = `a${uid++}`;
     curItem().anns.push(a);
     if (g.kind !== 'pen') S.selAnn = a.id;
-    refreshThumbBadge();
     scheduleSave();
   }
   drawOverlay();
@@ -965,16 +874,7 @@ async function deleteSelectedAnn() {
   item.anns = item.anns.filter((a) => a.id !== S.selAnn);
   S.selAnn = null;
   drawOverlay();
-  refreshThumbBadge();
   scheduleSave();
-}
-
-function refreshThumbBadge() {
-  const box = document.querySelector(`#thumbList li[data-i="${S.cur}"] .thumb-img`);
-  if (!box) return;
-  const n = curItem().anns.length;
-  if (n) box.dataset.anns = String(n);
-  else delete box.dataset.anns;
 }
 
 // 文字・付箋メモは、クリックした場所でそのまま入力する
@@ -1031,7 +931,6 @@ function closeEditor(save) {
         S.selAnn = ann.id;
       }
     }
-    refreshThumbBadge();
     scheduleSave();
   }
   drawOverlay();
@@ -1131,7 +1030,6 @@ async function retextAt(u, v) {
   };
   item.anns.push(text);
   S.selAnn = text.id;
-  refreshThumbBadge();
   scheduleSave();
   openEditor(text);
   if (editing) {
@@ -1565,7 +1463,7 @@ function dropParts(f, parts, pages, ids) {
   for (const p of S.pages) if (p.flowOf === f.id) p.part -= gone.filter((g) => g < p.part).length;
   const at = S.pages.indexOf(cur);
   S.cur = Math.max(0, Math.min(at < 0 ? S.cur : at, S.pages.length - 1));
-  staleList = true;
+  dropHits();
   return gone;
 }
 // ブロックを消す。whole はページごと消すとき（重ねてある画像やはんこも一緒に消える）
@@ -1786,49 +1684,48 @@ function flowPage(item, opts = {}) {
   };
 }
 
-// 流し込んだ結果に合わせて、ページの枚数を増やしたり減らしたりする。
-// 戻り値は、左のページ一覧を作り直す必要があるか（作り直すまで true のまま）
-let staleList = false;
+// 流し込んだ結果に合わせて、ページの枚数を増やしたり減らしたりする
 function syncFlowPages(id) {
   const f = S.flows[id];
   const n = Math.max(1, flowLayout(f).length);
   const curKey = curItem()?.key;
-  for (let k = S.pages.length - 1; k >= 0; k--) {
-    const p = S.pages[k];
-    if (p.flowOf === id && p.part >= n) {
-      S.pages.splice(k, 1);
-      S.selected.delete(p.key);
-      staleList = true;
-    }
-  }
+  const count = S.pages.length;
+  S.pages = S.pages.filter((p) => {
+    const out = p.flowOf === id && p.part >= n;
+    if (out) S.selected.delete(p.key);
+    return !out;
+  });
+  let added = false;
   for (let part = 0; part < n; part++) {
     if (S.pages.some((p) => p.flowOf === id && p.part === part)) continue;
     const prev = S.pages.findIndex((p) => p.flowOf === id && p.part === part - 1);
     S.pages.splice(prev + 1, 0, { key: `${id}-p${uid++}`, flowOf: id, part, blank: { w: f.W, h: f.H }, rot: 0, anns: [] });
-    staleList = true;
+    added = true;
   }
   const ci = S.pages.findIndex((p) => p.key === curKey);
   S.cur = ci >= 0 ? ci : Math.max(0, Math.min(S.cur, S.pages.length - 1));
-  for (const p of S.pages) if (p.flowOf === id) thumbCache.delete(p.key);
-  return staleList;
+  if (added || S.pages.length !== count) dropHits();
+  refreshFlowThumbs(id);
 }
 
-let thumbTimer = 0;
+// 編集モードのページの小さい絵を描き直す（打っているあいだは待つ）
+const flowLook = {}; // 文書 id -> 中身の版
+const oldLooks = new Set();
+let lookTimer = 0;
 function refreshFlowThumbs(id) {
-  window.clearTimeout(thumbTimer);
-  thumbTimer = window.setTimeout(() => {
-    document.querySelectorAll('#thumbList li').forEach((li) => {
-      const item = S.pages.find((p) => p.key === li.dataset.key);
-      if (item?.flowOf === id) { thumbCache.delete(item.key); renderThumb(li, item).catch(() => {}); }
-    });
+  oldLooks.add(id);
+  window.clearTimeout(lookTimer);
+  lookTimer = window.setTimeout(() => {
+    for (const x of oldLooks) flowLook[x] = (flowLook[x] || 0) + 1;
+    oldLooks.clear();
+    syncUi();
   }, 250);
 }
 
-// 変更のあとに呼ぶ。ページ数が変わったときだけ一覧も作り直す
+// 変更のあとに呼ぶ
 async function refreshFlow(f, save = true) {
-  if (syncFlowPages(f.id)) await renderAll();
-  else await render();
-  refreshFlowThumbs(f.id);
+  syncFlowPages(f.id);
+  await render();
   renderAiPanel();
   if (save) scheduleSave();
 }
@@ -3226,7 +3123,6 @@ function syncCurFromScroll() {
   if (pi < 0 || pi === S.cur) return;
   S.cur = pi;
   syncUi();
-  markCurrentThumb();
 }
 function scrollToPart(f, part, smooth) {
   const area = $('pageWrap').parentElement;
@@ -3463,7 +3359,6 @@ function setCurPart(f, part) {
   if (pi < 0 || pi === S.cur) return;
   S.cur = pi;
   syncUi();
-  markCurrentThumb();
 }
 // 指で触ったときは、スクロールかタップか分かるまで待つ（つまみ・大きさの角だけはすぐ動かす）
 let flowTap = null;
@@ -3592,8 +3487,8 @@ function dragMove(e) {
   const ids = new Set(groupOf(f, fdrag.b.id));
   const els = [...flowLayer.querySelectorAll('.fblock')].filter((x) => ids.has(x.dataset.id));
   // 左のページ一覧の上に持っていったら、そのページへ移す
-  const li = thumbUnder(e, f);
-  document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x !== li && x.classList.remove('drop-to'));
+  fdrag.page = pageUnder(e, f);
+  setUi({ dropPage: fdrag.page?.key ?? null });
   // ページをまたいだブロックは、つかんだ切れ端だけをカーソルについて動かし、残りの切れ端は薄くしてその場に置いておく
   // （全部を同じだけずらすと、別のページの切れ端まで動いて、どこへ動かしているのか分からなくなる）
   for (const x of els) {
@@ -3603,13 +3498,10 @@ function dragMove(e) {
     x.style.transform = rest ? '' : `translateY(${dy}px)`;
     if (!rest && !x.querySelector('.fghost')) addDragGhost(x, f);
   }
-  if (li) {
-    li.classList.add('drop-to');
-    fdrag.page = S.pages.find((p) => p.key === li.dataset.key);
+  if (fdrag.page) {
     flowLayer.querySelector('.fdrop')?.remove();
     return;
   }
-  fdrag.page = null;
   // 落とす場所を線で示す（縦につないだページのどこでも）
   const parts = flowLayout(f);
   const yPx = layerY(e);
@@ -3656,16 +3548,17 @@ flowLayer.addEventListener('pointermove', (e) => {
   dragMove(dragLast);
   dragAutoScroll();
 });
-function thumbUnder(e, f) {
-  const li = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#thumbList li');
-  const item = li && S.pages.find((p) => p.key === li.dataset.key);
-  return item?.flowOf === f.id ? li : null;
+// カーソルの下にある、左の一覧のページ（同じ文書のページだけ）
+function pageUnder(e, f) {
+  const li = document.elementFromPoint(e.clientX, e.clientY)?.closest('#thumbList li');
+  const item = li && S.pages.find((p) => p.key === li.dataset.id);
+  return item?.flowOf === f.id ? item : null;
 }
 async function endFlowDrag() {
   const d = fdrag;
   fdrag = null;
   window.clearInterval(autoScroll);
-  document.querySelectorAll('#thumbList li.drop-to').forEach((x) => x.classList.remove('drop-to'));
+  setUi({ dropPage: null });
   if (!d) return;
   if (d.kind === 'move' && d.page) { await moveToPage(d.b.id, 0, d.page.part); drawFlowLayer(); return; }
   if (d.kind === 'resize') {
@@ -3677,7 +3570,7 @@ async function endFlowDrag() {
   await moveBlocks(d.b.id, d.at);
 }
 flowLayer.addEventListener('pointerup', endFlowDrag);
-flowLayer.addEventListener('pointercancel', () => { fdrag = null; window.clearInterval(autoScroll); drawFlowLayer(); });
+flowLayer.addEventListener('pointercancel', () => { fdrag = null; window.clearInterval(autoScroll); setUi({ dropPage: null }); drawFlowLayer(); });
 
 // 段落を直す：その場に入力欄を重ね、打つたびに枠の高さとページの流れを直す
 const flowEditor = $('flowEditor');
@@ -3729,9 +3622,8 @@ flowEditor.addEventListener('input', () => {
   window.clearTimeout(flowInputTimer);
   flowInputTimer = window.setTimeout(async () => {
     if (!flowEd) return;
-    if (syncFlowPages(f.id)) await renderAll();
-    else await render();
-    refreshFlowThumbs(f.id);
+    syncFlowPages(f.id);
+    await render();
   }, 60);
 });
 async function closeFlowEditor(save = true) {
@@ -4250,9 +4142,8 @@ function syncUi() {
   setUi({
     doc: S.pages.length ? `${names}（${S.pages.length}ページ）` : '',
     file: fileHandle?.name ?? null,
+    pages: S.pages.map((p) => ({ id: p.key, anns: p.anns.length, checked: S.selected.has(p.key), look: p.flowOf ? `${p.flowOf}-${flowLook[p.flowOf] || 0}` : String(p.rot) })),
     page: S.cur + 1,
-    pages: S.pages.length,
-    checked: S.pages.filter((p) => S.selected.has(p.key)).length,
     zoom: S.zoom,
     inFlow: !!curItem()?.flowOf,
     pageNo: !!S.pageNo,
@@ -4601,7 +4492,7 @@ async function doReplace() {
   }
   $('replaceDialog').close();
   if (touched.size) {
-    for (const f of touched) { syncFlowPages(f.id); refreshFlowThumbs(f.id); }
+    for (const f of touched) syncFlowPages(f.id);
     await renderAll();
   } else render();
   scheduleSave();
@@ -4645,7 +4536,6 @@ function clearAnns() {
   curItem().anns = [];
   S.selAnn = null;
   drawOverlay();
-  refreshThumbBadge();
   scheduleSave();
   say('このページの書き込みを消しました（⌘Z / Ctrl+Z で戻せます）');
 }
@@ -4711,7 +4601,6 @@ function insertImage(src, pxW, pxH, widthPt) {
   setTool('select');
   S.selAnn = a.id;
   drawOverlay();
-  refreshThumbBadge();
   scheduleSave();
 }
 
@@ -4899,7 +4788,6 @@ function pasteAnn() {
   setTool('select');
   S.selAnn = a.id;
   drawOverlay();
-  refreshThumbBadge();
   scheduleSave();
 }
 
@@ -4927,17 +4815,21 @@ Object.assign(commands, {
   saveAs: needDoc(() => exportPdf({ as: true })),
   download: needDoc(() => exportPdf({ download: true })),
   print: needDoc(printPdf),
-  extract: needDoc(extractPdf),
-  clearChecked,
   goPage,
-  goPageKey: (key) => goPage(S.pages.findIndex((p) => p.key === key)),
+  goPageId: (id) => goPage(S.pages.findIndex((p) => p.key === id)),
+  thumb,
+  movePage,
+  rotatePage,
+  duplicatePage,
+  deletePage,
+  checkPage,
+  clearChecked,
+  extract: needDoc(extractPdf),
   zoomIn: () => setZoom(S.zoom * 1.2),
   zoomOut: () => setZoom(S.zoom / 1.2),
   fitWidth: () => fitWidth(),
   fitPage: () => fitPage(),
-  rotate: needDoc(() => rotatePage(S.cur)),
   addBlankPage: needDoc(addBlankPage),
-  duplicatePage: needDoc(() => duplicatePage(S.cur)),
   togglePageNo: needDoc(togglePageNo),
   search,
   undo,
@@ -5059,8 +4951,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === 'o') { e.preventDefault(); pickOpen(); return; }
   if (mod && k === 'p' && S.pages.length) { e.preventDefault(); document.activeElement?.blur?.(); printPdf(); return; }
   if (mod && (k === 'h' || (e.altKey && e.code === 'KeyF')) && S.pages.length) { e.preventDefault(); openReplace(); return; }
-  const tag = e.target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.isComposing) return;
+  if (e.isComposing || e.target.matches('input:not([type=checkbox]), textarea, select')) return;
   if (k === 'escape' && !markPop.hidden) { closeMarkPop(); return; }
   if (k === 'escape' && S.tool === 'block' && S.selAnn) { S.selAnn = null; drawFlowLayer(); return; }
   if (mod && k === 'v' && S.tool === 'block' && blockClip && flowOf(curItem())) { e.preventDefault(); pasteBlock(); return; }

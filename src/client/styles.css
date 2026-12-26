@@ -256,10 +256,10 @@ body.empty .toolbar, body.empty .viewbar { display: none; }
 }
 /* 今のツール（または選んだ書き込み）で使える設定だけ見せる */
 .prop-line, .prop-text { opacity: .3; pointer-events: none; }
-body[data-ctx="pen"] .prop-line, body[data-ctx="ink"] .prop-line, body[data-ctx="rect"] .prop-line,
-body[data-ctx="ellipse"] .prop-line, body[data-ctx="arrow"] .prop-line,
-body[data-ctx="text"] .prop-text { opacity: 1; pointer-events: auto; }
-body[data-ctx="white"] .swatches, body[data-ctx="image"] .swatches { opacity: .3; pointer-events: none; }
+.props[data-target="pen"] .prop-line, .props[data-target="ink"] .prop-line, .props[data-target="rect"] .prop-line,
+.props[data-target="ellipse"] .prop-line, .props[data-target="arrow"] .prop-line,
+.props[data-target="text"] .prop-text { opacity: 1; pointer-events: auto; }
+.props[data-target="white"] .swatches, .props[data-target="image"] .swatches { opacity: .3; pointer-events: none; }
 
 .canvas-area {
   flex: 1; min-height: 0; overflow: auto; padding: 28px 28px 96px;

@@ -16,10 +16,12 @@ npm run dev
 
 - `src/client/components/`：画面の部品（上のバー、ツールバー、ダイアログなど）
 - `src/client/ui.ts`：部品と `editor.mjs` の両方から使う、画面の状態
-- `src/client/editor.mjs`：PDFの描画・書き込み・編集モード・保存。React にする前のコードで、id で部品を探して動きをつけている
+- `src/client/editorApi.ts`：部品から `editor.mjs` を動かす窓口（できる操作の一覧）
+- `src/client/tools.ts`：ツールバーの道具と、そのショートカット
+- `src/client/editor.mjs`：PDFの描画・書き込み・編集モード・保存。React にする前のコードで、まだ移していない部品は id で探して動きをつけている
 - `src/proofread.mjs`：AI添削の窓口（`/api/proofread`）。手元（`dev-api.mjs`）と Cloudflare Worker（`src/worker.mjs`）の両方から使う
 
-React には少しずつ移している。いま React で動くのは使い方ガイドとショートカット一覧。ほかの部品は形だけ React にしてあり、動きは `editor.mjs` が受け持つ。
+React には少しずつ移している。いま React で動くのは、上のバー・ツールバー・下の表示バー・検索結果・使い方ガイド・ショートカット一覧。ほかの部品（左のページ一覧、ダイアログ、AI添削、書き込み、編集モード）は形だけ React にしてあり、動きは `editor.mjs` が受け持つ。
 
 ## 機能
 

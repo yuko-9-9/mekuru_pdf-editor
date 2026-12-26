@@ -1,7 +1,6 @@
 import * as PDFLib from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
-import { chatPrompt } from '../prompt.mjs';
 import { editor as commands } from './editorApi';
 import { TOOLS } from './tools';
 import { askOverwrite, canPick, getUi, guideSeen, openGuide, say, setUi, showHint } from './ui';
@@ -1715,7 +1714,6 @@ function refreshFlowThumbs(id) {
 async function refreshFlow(f, save = true) {
   syncFlowPages(f.id);
   await render();
-  renderAiPanel();
   if (save) scheduleSave();
 }
 
@@ -3683,8 +3681,6 @@ const AI_MODES = {
   concise: '簡潔に',
   polite: 'ていねいに',
 };
-const markPop = $('markPop');
-let popMark = null;
 function findMark(id) {
   for (const f of Object.values(S.flows)) {
     const m = f.marks?.find((x) => x.id === id);
@@ -3693,51 +3689,23 @@ function findMark(id) {
   return null;
 }
 function openMarkPop(id, anchor) {
-  const hit = findMark(id);
-  if (!hit) return;
-  const { f, m } = hit;
-  popMark = id;
-  const v = f.versions?.[m.ver];
-  markPop.innerHTML = '';
-  const head = document.createElement('div');
-  head.className = 'mp-head';
-  head.innerHTML = '<span class="mp-dot"></span><span class="mp-ver"></span>';
-  head.querySelector('.mp-dot').style.background = markColor(f, m);
-  head.querySelector('.mp-ver').textContent = `${v ? `第${m.ver}版・${v.label}` : '添削'}`;
-  const diff = document.createElement('div');
-  diff.className = 'mp-diff';
-  const del = document.createElement('del');
-  del.textContent = m.before || '（なし）';
-  const ins = document.createElement('ins');
-  ins.textContent = m.after || '（削除）';
-  diff.append(del, document.createTextNode(' → '), ins);
-  const reason = document.createElement('p');
-  reason.className = 'mp-reason';
-  reason.textContent = m.reason || '';
-  const acts = document.createElement('div');
-  acts.className = 'mp-actions';
-  const back = document.createElement('button');
-  back.type = 'button';
-  back.className = 'btn small';
-  back.textContent = '元に戻す';
-  back.addEventListener('click', () => rejectMark(id));
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.className = 'btn small primary';
-  ok.textContent = 'OK（印を消す）';
-  ok.addEventListener('click', () => acceptMark(id));
-  acts.append(back, ok);
-  markPop.append(head, diff, reason, acts);
-  markPop.hidden = false;
   const wrap = $('pageWrap').getBoundingClientRect();
   const r = anchor.getBoundingClientRect();
-  const left = Math.max(4, Math.min(r.left - wrap.left, wrap.width - 300));
-  markPop.style.left = `${left}px`;
-  markPop.style.top = `${r.bottom - wrap.top + 8}px`;
+  setUi({ markPop: { id, left: Math.max(4, Math.min(r.left - wrap.left, wrap.width - 300)), top: r.bottom - wrap.top + 8 } });
 }
-function closeMarkPop() {
-  popMark = null;
-  if (markPop) markPop.hidden = true;
+const closeMarkPop = () => setUi({ markPop: null });
+// AI添削のパネルに出す、いま見ているページの版と変更点
+function reviewProps() {
+  const f = flowOf(curItem());
+  if (!f) return null;
+  return {
+    versions: (f.versions || []).map((v, n) => ({ name: n ? `第${n}版・${v.label}` : '原文', summary: v.summary, time: v.time, color: n ? v.color : '#9ca3af' })),
+    current: f.curVer ?? 0,
+    marks: (f.marks || []).map((m) => {
+      const v = f.versions?.[m.ver];
+      return { id: m.id, before: m.before, after: m.after, reason: m.reason || '', color: markColor(f, m), version: v ? `第${m.ver}版・${v.label}` : '添削' };
+    }),
+  };
 }
 // 文字を置き換えて、同じ段落のほかの印の位置をずらす
 function replaceRange(f, b, start, end, text) {
@@ -3769,17 +3737,20 @@ async function acceptMark(id) {
   await refreshFlow(hit.f);
 }
 
-const aiPanel = $('aiPanel');
-function openAiPanel() {
-  if (!S.pages.length) return say('先にPDFを開いてください');
-  aiPanel.hidden = false;
-  document.body.classList.add('ai-open');
-  setTool('block');
-  renderAiPanel();
+async function acceptAllMarks() {
+  const f = flowOf(curItem());
+  if (!f?.marks?.length) return;
+  commit();
+  f.marks = [];
+  closeMarkPop();
+  await refreshFlow(f);
 }
-function closeAiPanel() {
-  aiPanel.hidden = true;
-  document.body.classList.remove('ai-open');
+
+function toggleAi() {
+  const { ai } = getUi();
+  if (!ai && !S.pages.length) return say('先にPDFを開いてください');
+  setUi({ ai: !ai });
+  if (!ai) setTool('block');
 }
 // 添削の版に残すもの：文字と、ページごとの並び
 const snapVersion = (f) => ({
@@ -3787,65 +3758,10 @@ const snapVersion = (f) => ({
   order: f.blocks.map((b) => b.id),
   pages: pageLists(f).map((p) => ({ lead: p.lead, ids: p.bs.map((b) => b.id) })),
 });
-function renderAiPanel() {
-  if (!aiPanel || aiPanel.hidden) return;
-  const f = flowOf(curItem());
-  const vl = $('aiVersions');
-  const cl = $('aiChanges');
-  vl.innerHTML = '';
-  cl.innerHTML = '';
-  $('aiEmpty').hidden = !!f?.versions?.length;
-  if (!f) {
-    $('aiEmpty').textContent = '添削すると、ここに版の履歴と変更点が並びます。このページは添削の前に編集モードに変わります。';
-    $('aiBulk').hidden = true;
-    return;
-  }
-  $('aiEmpty').textContent = '添削すると、ここに版の履歴と変更点が並びます。';
-  (f.versions || []).forEach((v, n) => {
-    const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ai-ver';
-    if (n === f.curVer) btn.classList.add('cur');
-    const t = new Date(v.time);
-    btn.innerHTML = '<span class="mp-dot"></span><span class="v-name"></span><span class="v-time"></span>';
-    btn.querySelector('.mp-dot').style.background = n ? v.color : '#9ca3af';
-    btn.querySelector('.v-name').textContent = n ? `第${n}版・${v.label}` : '原文';
-    btn.querySelector('.v-time').textContent = `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
-    btn.title = n === f.curVer ? '今表示している版' : 'この版に切り替える';
-    btn.addEventListener('click', () => restoreVersion(f.id, n));
-    li.append(btn);
-    if (v.summary) {
-      const p = document.createElement('p');
-      p.className = 'v-summary';
-      p.textContent = v.summary;
-      li.append(p);
-    }
-    vl.append(li);
-  });
-  const marks = f.marks || [];
-  $('aiBulk').hidden = !marks.length;
-  $('aiChangeCount').textContent = marks.length ? `（${marks.length}件）` : '';
-  for (const m of marks) {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'ai-change';
-    card.style.setProperty('--c', markColor(f, m));
-    const d = document.createElement('div');
-    d.className = 'mp-diff';
-    const del = document.createElement('del');
-    del.textContent = m.before || '（なし）';
-    const ins = document.createElement('ins');
-    ins.textContent = m.after || '（削除）';
-    d.append(del, document.createTextNode(' → '), ins);
-    const r = document.createElement('p');
-    r.textContent = m.reason || '';
-    card.append(d, r);
-    card.addEventListener('click', () => showMark(f, m));
-    cl.append(card);
-  }
-}
-async function showMark(f, m) {
+async function showMark(id) {
+  const hit = findMark(id);
+  if (!hit) return;
+  const { f, m } = hit;
   const owner = findText(f, m.bid)?.blk;
   const part = flowLayout(f).findIndex((p) => p.some((fr) => fr.b === owner));
   const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
@@ -3853,8 +3769,8 @@ async function showMark(f, m) {
   const el = flowLayer.querySelector(`.fmark[data-mark="${m.id}"]`);
   if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); window.setTimeout(() => openMarkPop(m.id, el), 250); }
 }
-async function restoreVersion(id, n) {
-  const f = S.flows[id];
+async function restoreVersion(n) {
+  const f = flowOf(curItem());
   const v = f?.versions?.[n];
   if (!v || n === f.curVer) return;
   if (flowEd) await closeFlowEditor(true);
@@ -3877,119 +3793,26 @@ async function restoreVersion(id, n) {
   say(n ? `第${n}版に切り替えました` : '原文に戻しました（版の履歴は残っています）');
 }
 
-// 添削する範囲（編集モードになっていなければ、先に変える）
-async function prepareAi() {
+// 添削を頼む段落。編集モードになっていなければ、先に変える
+async function aiBlocks(scope) {
   if (!S.pages.length) return null;
   if (flowEd) await closeFlowEditor(true);
   if (!flowOf(curItem())) await convertToFlow([S.cur]);
   const f = flowOf(curItem());
   if (!f) return null;
-  const scope = $('aiScope').value;
   const onPage = new Set((flowLayout(f)[curItem().part] || []).map((fr) => fr.b.id));
-  const targets = textUnits(f).filter((u) => u.t.text.trim() && (scope === 'all' || onPage.has(u.blk.id))).map((u) => u.t);
-  if (!targets.length) { say('添削できる文字のブロックがありません'); return null; }
-  const mode = document.querySelector('input[name="aiMode"]:checked')?.value || 'proofread';
-  return { f, targets, mode, note: $('aiNote').value.trim() };
+  const blocks = textUnits(f).filter((u) => u.t.text.trim() && (scope === 'all' || onPage.has(u.blk.id))).map(({ t }) => ({ id: t.id, text: t.text }));
+  if (blocks.length) return blocks;
+  say('添削できる文字のブロックがありません');
+  return null;
 }
-
-// APIキーなしで使う：頼む文をコピーして claude.ai に貼り、返事を貼り戻す
-let manualJob = null;
-async function copyAiPrompt() {
-  const job = await prepareAi();
-  if (!job) return;
-  const text = chatPrompt(job.mode, job.note, job.targets.map((b) => ({ id: b.id, text: b.text })));
-  manualJob = { mode: job.mode, ids: job.targets.map((b) => b.id) };
-  try {
-    await navigator.clipboard.writeText(text);
-    $('aiStatus').textContent = 'コピーしました。claude.ai のチャットに貼って送り、返ってきた答えを下に貼り付けてください';
-  } catch {
-    // クリップボードが使えないときは、選んだ状態で見せる
-    $('aiPaste').value = text;
-    $('aiPaste').select();
-    $('aiStatus').textContent = '自動でコピーできなかったので、下の文を ⌘C / Ctrl+C でコピーして claude.ai に貼ってください（このあと返事に入れ替えます）';
-  }
-  $('aiStatus').className = 'ai-status';
-  $('aiManual').open = true;
-}
-function parseAiReply(text) {
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  let body = fence ? fence[1] : text;
-  const a = body.indexOf('{'), z = body.lastIndexOf('}');
-  if (a < 0 || z < a) throw new Error('返事の中に結果（{ から始まる部分）が見つかりません');
-  body = body.slice(a, z + 1);
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new Error('返事の形が崩れているようです。Claude に「JSONだけで返して」と頼み直してください');
-  }
-}
-async function applyAiPaste() {
-  const raw = $('aiPaste').value.trim();
-  if (!raw) return say('Claude の返事を貼り付けてください');
-  try {
-    const data = parseAiReply(raw);
-    const f = (manualJob && flowWith(new Set(manualJob.ids))) || flowOf(curItem());
-    if (!f) throw new Error('先に「コピー」を押してから、返事を貼り付けてください');
-    const ids = new Set(manualJob?.ids || textUnits(f).map((u) => u.t.id));
-    const targets = textUnits(f).map((u) => u.t).filter((t) => ids.has(t.id));
-    const mode = manualJob?.mode || document.querySelector('input[name="aiMode"]:checked')?.value || 'proofread';
-    if (mode !== 'structure') data.order = [];
-    // 違う文書の返事を貼ったときに、関係ない所を直さないようにする
-    data.edits = (data.edits || []).filter((e) => ids.has(e.id));
-    applyAiResult(f, mode, data, targets);
-    $('aiPaste').value = '';
-    $('aiStatus').textContent = '';
-    manualJob = null;
-  } catch (err) {
-    $('aiStatus').textContent = err.message;
-    $('aiStatus').className = 'ai-status error';
-  }
-}
-
-async function runAi() {
-  const job = await prepareAi();
-  if (!job) return;
-  const { f, targets, mode } = job;
-  const btn = $('aiRunBtn');
-  btn.disabled = true;
-  $('aiStatus').textContent = 'Claude が読んでいます…（長い文章だと1分ほどかかります）';
-  $('aiStatus').className = 'ai-status busy';
-  try {
-    const headers = { 'Content-Type': 'application/json' };
-    const pass = localStorage.getItem('mekuru.aiPass');
-    if (pass) headers['X-Mekuru-Pass'] = pass;
-    const res = await fetch('./api/proofread', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ mode, note: $('aiNote').value.trim(), blocks: targets.map((b) => ({ id: b.id, text: b.text })) }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 401) {
-      const p = window.prompt('添削の合言葉を入れてください（公開先で設定したもの）');
-      if (p) { localStorage.setItem('mekuru.aiPass', p); $('aiStatus').textContent = 'もう一度「添削する」を押してください'; }
-      else $('aiStatus').textContent = '合言葉が必要です';
-      return;
-    }
-    if (res.status === 501) {
-      $('aiStatus').textContent = 'この公開先には APIキーが入っていません。下の「APIキーなしで使う」なら、いまの Claude のプランで添削できます';
-      $('aiStatus').className = 'ai-status';
-      $('aiManual').open = true;
-      return;
-    }
-    if (!res.ok) throw new Error(data.message || `エラー（${res.status}）`);
-    applyAiResult(flowWith(new Set(targets.map((t) => t.id))) || f, mode, data, targets);
-    $('aiStatus').textContent = data.summary ? '' : '添削しました';
-    $('aiStatus').className = 'ai-status';
-  } catch (err) {
-    console.error(err);
-    $('aiStatus').textContent = err.message === 'Failed to fetch' ? 'つながりませんでした。ネットにつながっているか確かめてください' : err.message;
-    $('aiStatus').className = 'ai-status error';
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function applyAiResult(f, mode, data, targets) {
+// Claude の返事を段落に入れて、新しい版にする。ids は頼んだ段落（頼む前に貼ったときは null）
+function applyAi(mode, ids, reply) {
+  const f = ids ? flowWith(new Set(ids)) : flowOf(curItem());
+  if (!f) throw new Error(ids ? '頼んだ段落が見つかりませんでした。もう一度頼んでください' : '先に「コピー」を押してから、返事を貼り付けてください');
+  // 違う文書の返事を貼ったときに、関係ない所を直さないようにする
+  const units = textUnits(f).filter((u) => !ids || ids.includes(u.t.id));
+  const unit = (id) => units.find((u) => u.t.id === id);
   commit();
   if (!f.versions?.length) {
     f.versions = [{ label: '原文', time: Date.now(), ...snapVersion(f), marks: [] }];
@@ -3999,8 +3822,8 @@ function applyAiResult(f, mode, data, targets) {
   f.marks = f.marks || [];
   const ver = f.versions.length;
   let n = 0;
-  for (const e of data.edits || []) {
-    const b = findText(f, e.id)?.t;
+  for (const e of reply.edits || []) {
+    const b = unit(e.id)?.t;
     if (!b) continue;
     let cursor = 0;
     for (const ch of e.changes || []) {
@@ -4016,13 +3839,10 @@ function applyAiResult(f, mode, data, targets) {
     }
   }
   let moved = false;
-  if (Array.isArray(data.order) && data.order.length) {
-    // 並べ替えは、添削した範囲のブロックの中だけで行う（表などの帯の中の文字は、帯ごと動かす）
-    const owner = (id) => findText(f, id)?.blk.id;
-    const ids = new Set(targets.map((b) => owner(b.id)));
-    const order = [...new Set(data.order.map(owner))].filter((x) => ids.has(x));
-    const rest = [...new Set(targets.map((b) => owner(b.id)))].filter((x) => !order.includes(x));
-    const pos = new Map([...order, ...rest].map((x, i) => [x, i]));
+  if (mode === 'structure' && reply.order?.length) {
+    // 並べ替えは、添削した範囲のブロックの中だけで行う（表などの帯の中の文字は、帯ごと動かす）。順番に入っていないものは後ろへ
+    const order = [...reply.order.map(unit).filter(Boolean), ...units].map((u) => u.blk.id);
+    const pos = new Map([...new Set(order)].map((x, i) => [x, i]));
     const sorted = f.blocks.filter((b) => pos.has(b.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
     let k = 0;
     const next = f.blocks.map((b) => (pos.has(b.id) ? sorted[k++] : b));
@@ -4030,8 +3850,8 @@ function applyAiResult(f, mode, data, targets) {
     reorderBlocks(f, next);
   }
   f.versions.push({
-    label: AI_MODES[mode] || '添削', time: Date.now(), color: VCOLORS[(ver - 1) % VCOLORS.length],
-    summary: [data.summary, moved ? '段落の順番を入れ替えました。' : ''].filter(Boolean).join(' '),
+    label: AI_MODES[mode], time: Date.now(), color: VCOLORS[(ver - 1) % VCOLORS.length],
+    summary: [reply.summary, moved ? '段落の順番を入れ替えました。' : ''].filter(Boolean).join(' '),
     ...snapVersion(f), marks: structuredClone(f.marks),
   });
   f.curVer = ver;
@@ -4136,6 +3956,7 @@ function syncUi() {
     pageNo: !!S.pageNo,
     canUndo: hist.undo.length > 0,
     canRedo: hist.redo.length > 0,
+    review: reviewProps(),
     tool: S.tool,
     ...targetProps(),
   });
@@ -4690,7 +4511,14 @@ Object.assign(commands, {
   finishEdit: finishEditing,
   endEdit,
   revertEdit: needDoc(() => revertFlow(curItem().flowOf)),
-  toggleAi: () => (aiPanel.hidden ? openAiPanel() : closeAiPanel()),
+  toggleAi,
+  aiBlocks,
+  applyAi,
+  restoreVersion,
+  showMark,
+  rejectMark,
+  acceptMark,
+  acceptAllMarks,
   pickImage: needDoc(() => $('imgInput').click()),
   imageFile: insertImageFile,
   insertImage,
@@ -4706,23 +4534,6 @@ Object.assign(commands, {
   annsFile: (file) => loadAnns(file).catch((err) => say(`読み込みに失敗: ${err.message}`)),
 });
 
-const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
-on('aiClose', 'click', closeAiPanel);
-on('aiRunBtn', 'click', runAi);
-on('aiCopyBtn', 'click', copyAiPrompt);
-on('aiApplyBtn', 'click', applyAiPaste);
-on('aiAcceptAll', 'click', async () => {
-  const f = flowOf(curItem());
-  if (!f?.marks?.length) return;
-  commit();
-  f.marks = [];
-  closeMarkPop();
-  await refreshFlow(f);
-});
-document.addEventListener('pointerdown', (e) => {
-  if (!markPop.hidden && !markPop.contains(e.target) && !e.target.closest('.fmark, .ai-change')) closeMarkPop();
-});
-
 // 最初の画面に戻る。書き込みなどがあれば、保存するか先に聞く
 const hasWork = () => hist.undo.length > 0 || Object.keys(S.flows).length > 0 || S.pages.some((p) => p.anns.length);
 async function goHome() {
@@ -4733,7 +4544,7 @@ async function goHome() {
   setUi({ leave: true });
 }
 async function leaveToTop() {
-  closeAiPanel();
+  setUi({ ai: false });
   await closeDoc();
   setTool('select');
   window.scrollTo(0, 0);
@@ -4783,7 +4594,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === 'p' && S.pages.length) { e.preventDefault(); document.activeElement?.blur?.(); printPdf(); return; }
   if (mod && (k === 'h' || (e.altKey && e.code === 'KeyF')) && S.pages.length) { e.preventDefault(); openReplace(); return; }
   if (e.isComposing || e.target.matches('input:not([type=checkbox]), textarea, select')) return;
-  if (k === 'escape' && !markPop.hidden) { closeMarkPop(); return; }
+  if (k === 'escape' && getUi().markPop) { closeMarkPop(); return; }
   if (k === 'escape' && S.tool === 'block' && S.selAnn) { S.selAnn = null; drawFlowLayer(); return; }
   if (mod && k === 'v' && S.tool === 'block' && blockClip && flowOf(curItem())) { e.preventDefault(); pasteBlock(); return; }
   if (S.tool === 'block' && S.selBlock && selectedBlock()) {

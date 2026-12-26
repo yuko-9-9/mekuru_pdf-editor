@@ -10,6 +10,10 @@ export type PageInfo = {
   look: string; // 中身の版。変わったら、小さい絵を描き直す
 };
 
+// 添削の変更点と、版
+export type Mark = { id: string; before: string; after: string; reason: string; color: string; version: string };
+export type Version = { name: string; summary?: string; time: number; color: string };
+
 // 画面の状態。React の部品と editor.mjs の両方から読み書きできるように、React の外に置く
 export type Ui = {
   // 開いているダイアログ
@@ -23,6 +27,8 @@ export type Ui = {
   find: string; // 置き換えで探す文字
   sign: boolean; // 署名
 
+  ai: boolean; // AI添削のパネルを開いているか
+  markPop: { id: string; left: number; top: number } | null; // 開いている変更点の吹き出しと、ページの中での場所
   hint: boolean; // はじめて使うときのヒント
   notice: string; // 下に少しのあいだ出るお知らせ
   showNotice: boolean;
@@ -41,6 +47,7 @@ export type Ui = {
   canRedo: boolean;
   searchInfo: string;
   hits: { id: string; page: number; count: number }[]; // 検索で見つかったページ
+  review: { versions: Version[]; current: number; marks: Mark[] } | null; // いま見ているページの添削。編集モードにする前は null
   tool: Tool;
   // 選んでいるもの（なければ、次に書くもの）の種類と見た目
   target: string;
@@ -52,9 +59,10 @@ export type Ui = {
 
 let ui: Ui = {
   guide: false, guideStep: 0, help: false, leave: false, done: null, overwrite: null, replace: false, find: '', sign: false,
+  ai: false, markPop: null,
   hint: false, notice: '', showNotice: false, searchText: '',
   doc: '', saved: '', file: null, pages: [], page: 1, dropPage: null, zoom: 1, pageNo: false,
-  canUndo: false, canRedo: false, searchInfo: '', hits: [],
+  canUndo: false, canRedo: false, searchInfo: '', hits: [], review: null,
   tool: 'select', target: 'select', color: '#e5484d', width: 3, size: 16, canDelete: false,
 };
 const listeners = new Set<() => void>();

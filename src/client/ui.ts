@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Ann, TextAnn } from './annotations';
+import type { EditingView, FlowView, MarkView } from './flow';
 import type { Tool } from './tools';
 
 // 左の一覧に出すページ
@@ -7,7 +8,7 @@ export type PageInfo = {
   id: string;
   anns: number; // 書き込みの数
   checked: boolean;
-  flow: boolean; // 編集モードのブロックに分けてあるか
+  flow: string | null; // ブロックに分けてあれば、編集モードの文書の id
   look: string; // 中身の版。変わったら、小さい絵を描き直す
 };
 
@@ -58,7 +59,12 @@ export type Ui = {
   anns: Ann[];
   selAnn: string | null;
   typing: Typing | null;
-  stacked: boolean; // 編集モードで、ページを縦につなげて表示しているか
+  // 編集モード
+  sheets: HTMLCanvasElement[]; // 縦につなげて表示しているページの絵。ふつうの表示なら空
+  flow: FlowView | null; // いま見ているページのブロック。まだ分けていなければ null
+  convertError: string | null; // ブロックに分けられなかったわけ
+  editing: EditingView | null; // 直している段落
+  reveal: string | null; // 見えるところまでスクロールするブロックか印
   tool: Tool;
   // 選んでいるもの（なければ、次に書くもの）の種類と見た目
   target: string;
@@ -74,25 +80,29 @@ let ui: Ui = {
   hint: false, notice: '', showNotice: false, searchText: '',
   doc: '', saved: '', file: null, pages: [], page: 1, dropPage: null, zoom: 1, pageNo: false, pageNos: [],
   canUndo: false, canRedo: false, searchInfo: '', hits: [], review: null,
-  view: { id: '', w: 0, h: 0, zoom: 1 }, anns: [], selAnn: null, typing: null, stacked: false,
+  view: { id: '', w: 0, h: 0, zoom: 1 }, anns: [], selAnn: null, typing: null,
+  sheets: [], flow: null, convertError: null, editing: null, reveal: null,
   tool: 'select', target: 'select', color: '#e5484d', width: 3, size: 16, canDelete: false,
 };
 const listeners = new Set<() => void>();
 
-// 中身が同じか。画像の長い文字列も、同じものならすぐ終わる
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((k) => same(a[k as keyof typeof a], b[k as keyof typeof b]));
+// 新しい値のうち、前と中身が同じところは、前のものを使い回す。変わった部品だけが描き直されるようにするため
+type Obj = Record<string, unknown>;
+const isPlain = (x: unknown): x is Obj => !!x && (Array.isArray(x) || Object.getPrototypeOf(x) === Object.prototype);
+function reuse(old: unknown, next: unknown): unknown {
+  if (old === next || !isPlain(old) || !isPlain(next) || Array.isArray(old) !== Array.isArray(next)) return next;
+  const keys = Object.keys(next);
+  const out = (Array.isArray(next) ? [] : {}) as Obj;
+  for (const k of keys) out[k] = reuse(old[k], next[k]);
+  return keys.length === Object.keys(old).length && keys.every((k) => k in old && out[k] === old[k]) ? old : out;
 }
 
 export const getUi = () => ui;
 export function setUi(next: Partial<Ui>) {
   // editor.mjs は描き直すたびに呼ぶので、変わっていなければ何もしない
-  const changed = (Object.keys(next) as (keyof Ui)[]).filter((k) => !same(ui[k], next[k]));
-  if (!changed.length) return;
-  ui = { ...ui, ...Object.fromEntries(changed.map((k) => [k, next[k]])) };
+  const merged = reuse(ui, { ...ui, ...next }) as Ui;
+  if (merged === ui) return;
+  ui = merged;
   listeners.forEach((fn) => fn());
 }
 function subscribe(fn: () => void) {
@@ -122,6 +132,9 @@ export function closeHint() {
   localStorage.setItem(HINT_CLOSED, '1');
   setUi({ hint: false });
 }
+
+// 添削の印のすぐ下に、変更点の吹き出しを開く
+export const openMarkPop = (m: MarkView) => setUi({ markPop: { id: m.id, left: Math.max(4, Math.min(m.left, ui.view.w - 300)), top: m.top + m.height + 8 } });
 
 let noticeTimer = 0;
 export function say(notice: string) {

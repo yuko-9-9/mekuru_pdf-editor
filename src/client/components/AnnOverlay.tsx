@@ -34,7 +34,7 @@ type Gesture = {
 
 // 書き込みの層。描く・選ぶ・動かす・大きさを変える
 export function AnnOverlay() {
-  const { tool, view, anns, selAnn, typing, color, width, stacked } = useUi();
+  const { tool, view, anns, selAnn, typing, color, width, sheets } = useUi();
   const { w: W, h: H, zoom: z } = view;
   const svg = useRef<SVGSVGElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -127,7 +127,7 @@ export function AnnOverlay() {
   }
 
   return (
-    <svg ref={svg} id="annOverlay" data-tool={tool} viewBox={`0 0 ${W} ${H}`} style={{ width: W, height: H, display: stacked ? 'none' : undefined }}
+    <svg ref={svg} id="annOverlay" data-tool={tool} viewBox={`0 0 ${W} ${H}`} style={{ width: W, height: H, display: sheets.length ? 'none' : undefined }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onPointerLeave={hideLine}>
       {anns.map((a) => a.id !== typing?.id && (
         <Fragment key={a.id}>

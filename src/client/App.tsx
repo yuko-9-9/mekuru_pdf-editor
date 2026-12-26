@@ -27,9 +27,7 @@ function Frame({ children }: { children: ReactNode }) {
   return <div className={`app ${!pages.length ? 'empty' : tool === 'block' ? 'flow-on' : ''} ${ai ? 'ai-open' : ''}`}>{children}</div>;
 }
 
-// 画面の骨組み。
-// ページの絵と編集モード（PageCanvas の中）は、まだ editor.mjs が id で探して中身を描いているので、
-// PageCanvas に状態を持たせて描き直さないこと
+// 画面の骨組み。PDFの読み込みやページの絵は、画面が出てから editor.mjs が受け持つ
 export function App() {
   useEffect(() => {
     void import('./editor.mjs');

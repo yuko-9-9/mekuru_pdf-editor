@@ -30,8 +30,8 @@ export function HelpDialog() {
           </dl>
           <h3>編集モード</h3>
           <dl>
-            <dt><kbd>B</kbd></dt><dd>編集（段落・表を直す。文字が増えると枠が広がり、ページも自動で増える）</dd>
-            <dt>⋮⋮ をドラッグ</dt><dd>ブロックを並べ替え（<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> でも）</dd>
+            <dt><kbd>B</kbd></dt><dd>編集（段落・表を直す。文字が増えると枠が広がり、入りきらない分は次のページへ送る）</dd>
+            <dt>⋮⋮ をドラッグ</dt><dd>ブロックを動かす。別のページへも動かせる（<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> でも）</dd>
             <dt><kbd>Enter</kbd> / <kbd>Esc</kbd></dt><dd>選んだ段落を直す / 直し終わる</dd>
             <dt><kbd>⌘</kbd><kbd>B</kbd></dt><dd>太字</dd>
             <dt><kbd>Shift</kbd>+クリック</dt><dd>ブロックをまとめて選ぶ</dd>

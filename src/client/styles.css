@@ -265,7 +265,8 @@ body[data-ctx="white"] .swatches, body[data-ctx="image"] .swatches { opacity: .3
   flex: 1; min-height: 0; overflow: auto; padding: 28px 28px 96px;
   display: flex; flex-direction: column; align-items: center;
 }
-#pageWrap { position: relative; line-height: 0; flex: none; margin: auto 0; }
+/* 紙が画面より広いときも、左の端までスクロールできるように、余白で真ん中に置く */
+#pageWrap { position: relative; line-height: 0; flex: none; margin: auto; }
 body.empty #pageWrap { display: none; }
 #flowStack { display: flex; flex-direction: column; }
 #flowStack[hidden] { display: none; }
@@ -515,6 +516,7 @@ body.empty .stage::after { display: none; }
   position: absolute; left: -28px; top: 0; width: 22px; height: 26px; padding: 0;
   display: none; place-items: center; border: 1px solid var(--line-2); border-radius: 4px;
   background: var(--paper); color: var(--ink-2); cursor: grab; touch-action: none;
+  z-index: 4; /* となりのブロックの文字の下に隠れて、つかめなくならないように */
 }
 .fgrip svg { width: 16px; height: 16px; }
 .fblock:hover .fgrip, .fblock.sel .fgrip { display: grid; }
@@ -659,6 +661,13 @@ body.ai-open .stage { margin-right: 340px; }
   .fblock.sel .fgrip { display: grid; }
   .fblock:hover { box-shadow: none; }
   .fblock.sel { box-shadow: 0 0 0 2px var(--accent); }
+}
+/* つまみは、ふつうはブロックの左横。細い画面では、選ぶと出るボタンの列に隠れるので、列の先頭に置く */
+.fblock .fbar .fgrip { display: none; position: static; width: 38px; height: 30px; }
+.fblock.dragging .fbar { visibility: hidden; }
+@media (max-width: 760px) {
+  .fblock .fbar .fgrip { display: grid; }
+  .fblock:has(.fbar) > .fgrip { display: none; }
 }
 .ai-manual { margin-top: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .ai-manual summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ink-2); }

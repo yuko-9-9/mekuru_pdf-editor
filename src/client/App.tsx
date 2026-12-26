@@ -11,14 +11,16 @@ import { OverwriteDialog } from './components/OverwriteDialog';
 import { PageCanvas } from './components/PageCanvas';
 import { PagesPanel } from './components/PagesPanel';
 import { ReplaceDialog } from './components/ReplaceDialog';
+import { SearchResults } from './components/SearchResults';
 import { SignDialog } from './components/SignDialog';
 import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
 import { ViewBar } from './components/ViewBar';
 
 // 画面の骨組み。
-// 使い方ガイドとショートカット一覧は React で動く。ほかの部品は、まだ editor.mjs が id で探して
-// 表示や動きをつけているので、状態を持たせて描き直さないこと（移し終えた部品から React に任せる）
+// 上のバー・ツールバー・表示のバー・検索結果・使い方ガイド・ショートカット一覧は React で動く。
+// ほかの部品は、まだ editor.mjs が id で探して表示や動きをつけているので、状態を持たせて描き直さないこと
+// （移し終えた部品から React に任せる）
 export function App() {
   useEffect(() => {
     void import('./editor.mjs');
@@ -37,7 +39,7 @@ export function App() {
             <div className="flow-badge" role="status"><b>編集中</b><span>ダブルクリックで直す・⋮⋮ で並べ替え</span><button id="flowDoneBtn" type="button">終わる</button></div>
             <EmptyState />
             <PageCanvas />
-            <div id="searchResults" />
+            <SearchResults />
           </div>
           <ViewBar />
         </main>

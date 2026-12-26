@@ -2,7 +2,9 @@ import * as PDFLib from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { chatPrompt } from '../prompt.mjs';
-import { guideSeen, openGuide } from './ui';
+import { editor as commands } from './editorApi';
+import { TOOLS } from './tools';
+import { canPick, guideSeen, openGuide, setUi } from './ui';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
@@ -10,7 +12,6 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('pdfCanvas');
 const overlay = $('annOverlay');
 const notice = $('notice');
-const status = $('status');
 
 let uid = 1;
 let editStart = null; // 編集モードに入ったときの中身（「終わる」で直したかどうかを見る）
@@ -137,9 +138,7 @@ async function saveNow() {
     setSaved('自動保存できませんでした');
   }
 }
-function setSaved(text) {
-  $('saveState').textContent = text;
-}
+const setSaved = (saved) => setUi({ saved });
 
 async function restore() {
   let sess;
@@ -163,7 +162,6 @@ async function restore() {
   S.selected = new Set(sess.selected);
   S.pageNo = !!sess.pageNo;
   fileHandle = (await store.get('handle').catch(() => null)) || null;
-  syncSaveLabel();
   setSaved('前回の続きから');
   return true;
 }
@@ -176,7 +174,7 @@ function commit() {
   hist.undo.push(histState());
   if (hist.undo.length > 100) hist.undo.shift();
   hist.redo = [];
-  updateHistButtons();
+  syncUi();
 }
 async function applyHist(from, to) {
   if (!from.length) return;
@@ -190,7 +188,7 @@ async function applyHist(from, to) {
   S.cur = Math.min(st.cur, S.pages.length - 1);
   S.selected = new Set(st.selected);
   S.selAnn = null;
-  updateHistButtons();
+  syncUi();
   // 編集モードにする前まで戻したときは、すぐまた変換しないように編集モードを抜ける
   if (S.tool === 'block' && S.pages.some((p) => !p.flowOf)) setTool('select');
   if (S.tool === 'block') joinFlows();
@@ -199,10 +197,6 @@ async function applyHist(from, to) {
 }
 const undo = () => applyHist(hist.undo, hist.redo);
 const redo = () => applyHist(hist.redo, hist.undo);
-function updateHistButtons() {
-  $('undoBtn').disabled = !hist.undo.length;
-  $('redoBtn').disabled = !hist.redo.length;
-}
 
 /* ---------- 読み込み ---------- */
 async function loadDoc(name, buf, id = `d${uid++}`, persist = true) {
@@ -240,8 +234,8 @@ async function openFresh(file) {
   S.cur = 0;
   hist.undo = [];
   hist.redo = [];
-  updateHistButtons();
   addPages(doc);
+  syncUi();
   document.body.classList.remove('empty');
   await fitPage(false);
   say('');
@@ -254,13 +248,6 @@ async function mergeFile(file) {
   commit();
   addPages(doc);
   say(`${file.name} を末尾に結合（${doc.pdf.numPages}ページ）`);
-}
-
-async function withFile(input, fn) {
-  const f = input.files?.[0];
-  input.value = '';
-  if (!f) return;
-  await loadFile(fn, f);
 }
 
 async function loadFile(fn, f) {
@@ -290,14 +277,11 @@ async function closeDoc() {
   S.selAnn = null;
   hist.undo = [];
   hist.redo = [];
-  updateHistButtons();
   overlay.innerHTML = '';
   canvas.width = canvas.height = 0;
   canvas.style.width = canvas.style.height = '0';
   $('thumbList').innerHTML = '';
-  $('searchResults').innerHTML = '';
-  $('searchInfo').textContent = '';
-  setSaved('');
+  setUi({ ...NO_HITS, saved: '' });
   render();
 }
 
@@ -309,14 +293,12 @@ async function render() {
   document.body.classList.toggle('empty', !has);
   if (!has) {
     leaveStack();
-    status.textContent = '';
-    $('pageTotal').textContent = '0';
+    syncUi();
     return;
   }
   const item = curItem();
   if (S.tool === 'block' && flowOf(item)) {
-    if (!(await renderStack(item))) return;
-    afterRender(item);
+    if (await renderStack(item)) afterRender();
     return;
   }
   leaveStack();
@@ -345,25 +327,15 @@ async function render() {
   overlay.setAttribute('viewBox', `0 0 ${vp.width} ${vp.height}`);
   overlay.style.width = `${vp.width}px`;
   overlay.style.height = `${vp.height}px`;
-  afterRender(item);
+  afterRender();
 }
-function afterRender(item) {
+function afterRender() {
   drawOverlay();
   if (editing) placeEditor();
   drawFlowLayer();
   drawPageNos();
   if (flowEd) placeFlowEditor();
-  $('convertFlowBtn').hidden = !!item.flowOf;
-  $('revertFlowBtn').hidden = !item.flowOf;
-  $('pageTotal').textContent = String(S.pages.length);
-  $('pageInput').value = String(S.cur + 1);
-  $('pageInput').max = String(S.pages.length);
-  $('zoomLabel').textContent = `${Math.round(S.zoom * 100)}%`;
-  $('prevBtn').disabled = S.cur === 0;
-  $('nextBtn').disabled = S.cur === S.pages.length - 1;
-  const names = [...new Set(S.docs.map((d) => d.name))].join(' + ') || '新しい文書';
-  status.textContent = `${names}（${S.pages.length}ページ）`;
-  status.title = status.textContent;
+  syncUi();
   markCurrentThumb();
 }
 
@@ -376,9 +348,7 @@ function goPage(i) {
   if (sf && S.tool === 'block') {
     if (flowEd) closeFlowEditor(true);
     S.cur = i;
-    $('pageInput').value = String(i + 1);
-    $('prevBtn').disabled = S.cur === 0;
-    $('nextBtn').disabled = S.cur === S.pages.length - 1;
+    syncUi();
     markCurrentThumb();
     scrollToPart(sf, S.pages[i].part, true);
     scheduleSave();
@@ -390,6 +360,7 @@ function goPage(i) {
   closeMarkPop();
   S.cur = i;
   S.selAnn = null;
+  syncUi();
   render();
   scheduleSave();
 }
@@ -493,7 +464,7 @@ async function renderAll() {
     chk.addEventListener('click', (e) => e.stopPropagation());
     chk.addEventListener('change', () => {
       chk.checked ? S.selected.add(p.key) : S.selected.delete(p.key);
-      updateExtractBtn();
+      syncUi();
       scheduleSave();
     });
     row.append(
@@ -542,19 +513,9 @@ async function renderAll() {
     else thumbObserver.observe(li);
   });
   markCurrentThumb();
-  updateExtractBtn();
   // ページ構成が変わったら、古い検索結果は使えない（検索中なら止める）
   searchRun++;
-  $('searchResults').innerHTML = '';
-  $('searchInfo').textContent = '';
-}
-
-function updateExtractBtn() {
-  const n = S.pages.filter((p) => S.selected.has(p.key)).length;
-  $('extractBtn').querySelector('span').textContent = `チェックしたページを抽出（${n}）`;
-  $('extractBtn').disabled = !n;
-  $('selBar').hidden = !n;
-  $('selCount').textContent = `${n}ページ選択中`;
+  setUi(NO_HITS);
 }
 
 function markCurrentThumb() {
@@ -661,16 +622,22 @@ async function deletePage(i) {
   say(`${i + 1}ページを削除（⌘Z / Ctrl+Z で元に戻せます）`);
 }
 
+function clearChecked() {
+  S.selected.clear();
+  document.querySelectorAll('#thumbList input[type=checkbox]').forEach((c) => (c.checked = false));
+  syncUi();
+  scheduleSave();
+}
+
 /* ---------- 検索 ---------- */
 let searchRun = 0;
-async function doSearch() {
+const NO_HITS = { searchInfo: '', hits: [] };
+async function search(text) {
   const run = ++searchRun;
-  const q = $('searchInput').value.trim();
-  const box = $('searchResults');
-  box.innerHTML = '';
-  $('searchInfo').textContent = '';
+  const q = text.trim();
+  setUi(NO_HITS);
   if (!q || !S.pages.length) return;
-  $('searchInfo').textContent = '検索中…';
+  setUi({ searchInfo: '検索中…' });
   const hits = [];
   const ql = q.toLowerCase();
   const pages = [...S.pages];
@@ -679,39 +646,19 @@ async function doSearch() {
     const pdfPage = await getPage(p);
     const tc = await pdfPage.getTextContent();
     if (run !== searchRun) return; // 新しい検索が始まったらやめる
-    const text = tc.items.map((it) => it.str).join('').toLowerCase();
-    let n = 0, at = 0;
-    while ((at = text.indexOf(ql, at)) >= 0) { n++; at += ql.length; }
-    if (n) hits.push({ i, n, key: p.key });
+    const str = tc.items.map((it) => it.str).join('').toLowerCase();
+    let count = 0, at = 0;
+    while ((at = str.indexOf(ql, at)) >= 0) { count++; at += ql.length; }
+    if (count) hits.push({ key: p.key, page: i + 1, count });
   }
-  $('searchInfo').textContent = hits.length ? `${hits.length}ページ` : 'なし';
-  hits.forEach(({ i, n, key }) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = `${i + 1}ページ（${n}件）`;
-    b.addEventListener('click', () => goPage(S.pages.findIndex((x) => x.key === key)));
-    box.append(b);
-  });
-  if (hits.length) goPage(hits[0].i);
+  setUi({ searchInfo: hits.length ? `${hits.length}ページ` : 'なし', hits });
+  if (hits.length) goPage(hits[0].page - 1);
 }
 
 /* ---------- 注釈・書き込み ---------- */
 // 種類: hi（マーカー）ink（ペン）note（付箋メモ）text（文字）rect（四角）ellipse（丸）arrow（矢印）white（白で隠す）image（画像・署名・はんこ）
 // 位置は画面上の左上を原点にした 0〜1 の割合。大きさ（線・文字）は pt で持つ
 const BOX_TYPES = new Set(['hi', 'rect', 'ellipse', 'white', 'image']);
-const TOOLS = {
-  select: { key: 'v', label: '選択・移動', short: '選択' },
-  text: { key: 't', label: '文字' },
-  note: { key: 'n', label: '付箋メモ', short: 'メモ' },
-  pen: { key: 'p', label: 'ペン' },
-  hi: { key: 'h', label: 'マーカー' },
-  rect: { key: 'r', label: '四角' },
-  ellipse: { key: 'o', label: '丸' },
-  arrow: { key: 'a', label: '矢印' },
-  white: { key: 'w', label: '白で隠す（下の文字データは残ります）', short: '白で隠す' },
-  retext: { key: 'e', label: 'PDFの文字を書き換える（行をクリック）', short: '文字を直す' },
-  block: { key: 'b', label: '編集（段落・表・画像を直す・並べ替える）', short: '編集' },
-};
 const LINE_H = 1.3;
 const TEXT_FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
 const FONTS = {
@@ -809,7 +756,7 @@ function drawOverlay() {
     if (a.id === S.selAnn) drawSelection(g, a, W, H);
   }
   if (gesture?.preview) overlay.append(gesture.preview);
-  syncProps();
+  syncUi();
   // 編集モード中は、重ねた画像などはブロックの画面に描く
   if (stack && S.tool === 'block' && !drawOverlay.q) {
     drawOverlay.q = true;
@@ -986,7 +933,7 @@ function endGesture() {
     if (g.moved) {
       hist.undo.push(g.before);
       hist.redo = [];
-      updateHistButtons();
+      syncUi();
       scheduleSave();
     }
     drawOverlay();
@@ -2572,7 +2519,7 @@ async function moveBlocks(id, at, show = false) {
   hist.undo.push(before);
   if (hist.undo.length > 100) hist.undo.shift();
   hist.redo = [];
-  updateHistButtons();
+  syncUi();
   const gone = dropParts(f, old, pages, ids);
   const goal = at.page - gone.filter((g) => g < at.page).length;
   // 前のページに残りがあって、そちらへ上がってしまうときは、改ページで止める
@@ -2627,30 +2574,6 @@ function applyBlockProp(prop, value) {
   const t = selectedUnit();
   if (!f || !t || (prop !== 'color' && prop !== 'size')) return;
   setTextStyle({ [prop]: value });
-}
-
-// 一覧にない大きさ（元のPDFの文字など）は、選択肢を足して見せる
-function showSize(size) {
-  const sel = $('sizeSelect');
-  const v = String(size);
-  if (![...sel.options].some((o) => o.value === v)) {
-    const o = document.createElement('option');
-    o.value = v;
-    o.textContent = `${v}pt`;
-    sel.append(o);
-  }
-  sel.value = v;
-}
-
-function syncBlockProps() {
-  const b = selectedBlock();
-  const u = selectedUnit();
-  const color = u?.color || S.color;
-  document.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.color === color)));
-  $('colorPick').value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000';
-  if (u) showSize(u.size);
-  $('deleteAnnBtn').disabled = !b;
-  document.body.dataset.ctx = b ? (u ? 'text' : 'image') : 'block';
 }
 
 // ブロックを前・次のページへ移す（後ろのページならいちばん上、前のページならいちばん下へ）。最後のページの次は、新しいページを作る
@@ -3092,7 +3015,7 @@ function floatDown(e, f, part, item, a) {
     if (st.moved) {
       hist.undo.push(st.before);
       hist.redo = [];
-      updateHistButtons();
+      syncUi();
       // 縦につないだ別のページの上で離したら、そのページへ移す
       if (!resize && stack) {
         const cy = offY(f, part) + (a.y + a.h / 2) * H;
@@ -3302,9 +3225,7 @@ function syncCurFromScroll() {
   const pi = S.pages.findIndex((p) => p.flowOf === stack.fid && p.part === part);
   if (pi < 0 || pi === S.cur) return;
   S.cur = pi;
-  $('pageInput').value = String(S.cur + 1);
-  $('prevBtn').disabled = S.cur === 0;
-  $('nextBtn').disabled = S.cur === S.pages.length - 1;
+  syncUi();
   markCurrentThumb();
 }
 function scrollToPart(f, part, smooth) {
@@ -3369,7 +3290,7 @@ function drawFlowLayer() {
       autoConvert();
     }
     flowLayer.append(card);
-    syncBlockProps();
+    syncUi();
     return;
   }
   const parts = flowLayout(f);
@@ -3531,7 +3452,7 @@ function drawFlowLayer() {
       flowLayer.append(addBtn(f, last ? '段落を足す' : 'クリックして文字を入力', offY(f, lastPart) + y * z, () => addBlockAfter(last ? last.b.id : null), !last));
     }
   }
-  syncBlockProps();
+  syncUi();
 }
 
 let fdrag = null;
@@ -3541,7 +3462,7 @@ function setCurPart(f, part) {
   const pi = S.pages.findIndex((p) => p.flowOf === f.id && p.part === part);
   if (pi < 0 || pi === S.cur) return;
   S.cur = pi;
-  $('pageInput').value = String(S.cur + 1);
+  syncUi();
   markCurrentThumb();
 }
 // 指で触ったときは、スクロールかタップか分かるまで待つ（つまみ・大きさの角だけはすぐ動かす）
@@ -3748,7 +3669,7 @@ async function endFlowDrag() {
   if (!d) return;
   if (d.kind === 'move' && d.page) { await moveToPage(d.b.id, 0, d.page.part); drawFlowLayer(); return; }
   if (d.kind === 'resize') {
-    if (d.moved) { hist.undo.push(d.before); hist.redo = []; updateHistButtons(); }
+    if (d.moved) { hist.undo.push(d.before); hist.redo = []; syncUi(); }
     await refreshFlow(d.f);
     return;
   }
@@ -3832,7 +3753,7 @@ async function closeFlowEditor(save = true) {
     hist.undo.push(before);
     if (hist.undo.length > 100) hist.undo.shift();
     hist.redo = [];
-    updateHistButtons();
+    syncUi();
   }
   if (S.flows[f.id]) await refreshFlow(f);
 }
@@ -4289,8 +4210,8 @@ function setTool(name) {
   if (name === 'block' && S.tool !== 'block') { editStart = null; joinFlows(); editStart = editSig(); }
   S.tool = name;
   if (S.colors[name]) S.color = S.colors[name];
-  document.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === name)));
   if (name !== 'select') S.selAnn = null;
+  syncUi();
   drawOverlay();
   drawFlowLayer();
   if (restack) render().then(() => { if (stack) scrollToPart(flowOf(curItem()), curItem().part); });
@@ -4313,19 +4234,33 @@ function applyProp(prop, value) {
   drawOverlay();
 }
 
-function syncProps() {
-  if (S.tool === 'block') return syncBlockProps();
+// いま選んでいるもの（なければ、次に書くもの）の種類と見た目
+function targetProps() {
+  if (S.tool === 'block') {
+    const b = selectedBlock();
+    const u = selectedUnit();
+    return { target: !b ? 'block' : u ? 'text' : 'image', color: u?.color || S.color, width: S.width, size: u?.size || S.size, canDelete: !!b };
+  }
   const a = S.selAnn && findAnn(S.selAnn);
-  const color = a?.color || S.color;
-  const width = a?.width || S.width;
-  const size = a?.type === 'text' ? a.size : S.size;
-  document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color === color)));
-  $('colorPick').value = color;
-  document.querySelectorAll('[data-width]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.width) === width)));
-  showSize(size);
-  $('deleteAnnBtn').disabled = !a;
-  const tool = a ? a.type : S.tool;
-  document.body.dataset.ctx = tool;
+  return { target: a ? a.type : S.tool, color: a?.color || S.color, width: a?.width || S.width, size: a?.type === 'text' ? a.size : S.size, canDelete: !!a };
+}
+// 上のバー・ツールバー・表示のバーに出すことを、React に渡す
+function syncUi() {
+  const names = [...new Set(S.docs.map((d) => d.name))].join(' + ') || '新しい文書';
+  setUi({
+    doc: S.pages.length ? `${names}（${S.pages.length}ページ）` : '',
+    file: fileHandle?.name ?? null,
+    page: S.cur + 1,
+    pages: S.pages.length,
+    checked: S.pages.filter((p) => S.selected.has(p.key)).length,
+    zoom: S.zoom,
+    inFlow: !!curItem()?.flowOf,
+    pageNo: !!S.pageNo,
+    canUndo: hist.undo.length > 0,
+    canRedo: hist.redo.length > 0,
+    tool: S.tool,
+    ...targetProps(),
+  });
 }
 
 /* ---------- PDF書き出し ---------- */
@@ -4461,7 +4396,6 @@ async function buildPdf(indices) {
 }
 
 /* ----- 保存：開いたファイルにそのまま上書き（Chrome・Edge）。できないブラウザーはダウンロード ----- */
-const canPick = typeof window.showSaveFilePicker === 'function' && window.isSecureContext;
 let fileHandle = null; // 上書きするファイル
 let nextHandle = null; // 開いている途中のファイル
 let overwriteOk = false; // このファイルへの上書きを確かめたか
@@ -4482,15 +4416,7 @@ function useHandle(h) {
   fileHandle = h || null;
   overwriteOk = false;
   store.set('handle', fileHandle).catch(() => {});
-  syncSaveLabel();
-}
-function syncSaveLabel() {
-  const btn = $('exportBtn');
-  const name = fileHandle?.name;
-  btn.querySelector('.long').textContent = canPick ? '保存' : 'PDFを書き出す';
-  btn.querySelector('.short').textContent = canPick ? '保存' : '書き出す';
-  btn.dataset.tip = canPick ? (name ? `「${name}」に上書き保存（⌘S）` : '保存先を選んで保存（⌘S）') : 'PDFをダウンロード（⌘S）';
-  $('saveAsBtn').hidden = !canPick;
+  syncUi();
 }
 // 元のファイルに初めて上書きするときだけ確かめる
 function confirmOverwrite(name) {
@@ -4609,7 +4535,6 @@ const pageNoText = (i, n = S.pages.length) => `${i + 1} / ${n}`;
 function drawPageNos() {
   const box = $('pageNos');
   box.replaceChildren();
-  $('pageNoBtn').querySelector('span').textContent = S.pageNo ? 'ページ番号を外す' : 'ページ番号を入れる';
   if (!S.pageNo || !S.pages.length) return;
   const put = (i, top) => {
     const n = document.createElement('span');
@@ -4627,6 +4552,7 @@ function drawPageNos() {
 }
 function togglePageNo() {
   S.pageNo = !S.pageNo;
+  syncUi();
   drawPageNos();
   scheduleSave();
   say(S.pageNo ? 'ページ番号を入れました（下の真ん中・書き出しや印刷にも入ります）' : 'ページ番号を外しました');
@@ -4711,6 +4637,17 @@ function saveAnns() {
   if (!S.pages.length) return say('先にPDFを開いてください');
   const data = { pages: S.pages.map((p) => ({ key: p.key, anns: p.anns })) };
   download(new Blob([JSON.stringify(data)], { type: 'application/json' }), `${baseName()}-annotations.json`);
+}
+
+function clearAnns() {
+  if (!S.pages.length || !curItem().anns.length) return;
+  commit();
+  curItem().anns = [];
+  S.selAnn = null;
+  drawOverlay();
+  refreshThumbBadge();
+  scheduleSave();
+  say('このページの書き込みを消しました（⌘Z / Ctrl+Z で戻せます）');
 }
 
 async function loadAnns(file) {
@@ -4978,23 +4915,53 @@ $('hintClose').addEventListener('click', () => {
 });
 
 /* ---------- ボタン・キー操作 ---------- */
-const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
-const needDoc = (fn) => () => (S.pages.length ? fn() : say('先にPDFを開いてください'));
+// React の部品（上のバー・ツールバー・表示のバー・検索結果・チェックしたページ）から呼ばれる操作
+const needDoc = (fn) => (...args) => (S.pages.length ? fn(...args) : say('先にPDFを開いてください'));
+Object.assign(commands, {
+  home: goHome,
+  open: pickOpen,
+  openFile: (file) => loadFile(openFresh, file),
+  merge: needDoc(() => $('mergeInput').click()),
+  mergeFile: (file) => loadFile(mergeFile, file),
+  save: () => exportPdf(),
+  saveAs: needDoc(() => exportPdf({ as: true })),
+  download: needDoc(() => exportPdf({ download: true })),
+  print: needDoc(printPdf),
+  extract: needDoc(extractPdf),
+  clearChecked,
+  goPage,
+  goPageKey: (key) => goPage(S.pages.findIndex((p) => p.key === key)),
+  zoomIn: () => setZoom(S.zoom * 1.2),
+  zoomOut: () => setZoom(S.zoom / 1.2),
+  fitWidth: () => fitWidth(),
+  fitPage: () => fitPage(),
+  rotate: needDoc(() => rotatePage(S.cur)),
+  addBlankPage: needDoc(addBlankPage),
+  duplicatePage: needDoc(() => duplicatePage(S.cur)),
+  togglePageNo: needDoc(togglePageNo),
+  search,
+  undo,
+  redo,
+  setTool,
+  setProp: applyProp,
+  deleteSelected: () => (S.tool === 'block' && S.selBlock ? deleteBlock(S.selBlock) : deleteSelectedAnn()),
+  startEdit: needDoc(() => setTool('block')),
+  revertEdit: needDoc(() => revertFlow(curItem().flowOf)),
+  toggleAi: () => (aiPanel.hidden ? openAiPanel() : closeAiPanel()),
+  pickImage: needDoc(() => $('imgInput').click()),
+  imageFile: insertImageFile,
+  sign: openSignDialog,
+  stamp: needDoc(makeStamp),
+  replaceText: needDoc(openReplace),
+  countText: needDoc(showCount),
+  clearAnns,
+  saveAnns,
+  loadAnns: needDoc(() => $('annInput').click()),
+  annsFile: (file) => loadAnns(file).catch((err) => say(`読み込みに失敗: ${err.message}`)),
+});
 
-on('openBtn', 'click', pickOpen);
+const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
 on('emptyOpenBtn', 'click', pickOpen);
-on('saveAsBtn', 'click', needDoc(() => exportPdf({ as: true })));
-on('downloadBtn', 'click', needDoc(() => exportPdf({ download: true })));
-on('mergeBtn', 'click', needDoc(() => $('mergeInput').click()));
-on('exportBtn', 'click', exportPdf);
-on('extractBtn', 'click', needDoc(extractPdf));
-on('saveAnnBtn', 'click', saveAnns);
-on('loadAnnBtn', 'click', needDoc(() => $('annInput').click()));
-on('closeBtn', 'click', goHome);
-on('homeBtn', 'click', (e) => { e.preventDefault(); goHome(); });
-on('convertFlowBtn', 'click', needDoc(() => setTool('block')));
-on('revertFlowBtn', 'click', needDoc(() => revertFlow(curItem().flowOf)));
-on('aiBtn', 'click', () => (aiPanel.hidden ? openAiPanel() : closeAiPanel()));
 on('aiClose', 'click', closeAiPanel);
 on('aiRunBtn', 'click', runAi);
 on('aiCopyBtn', 'click', copyAiPrompt);
@@ -5036,54 +5003,11 @@ on('leaveSave', 'click', async () => {
   if (ok) leaveToTop();
   else $('leaveDialog').close();
 });
-on('blankPageBtn', 'click', needDoc(addBlankPage));
-on('printBtn', 'click', needDoc(printPdf));
-on('replaceBtn', 'click', needDoc(openReplace));
-on('countBtn', 'click', needDoc(showCount));
-on('pageNoBtn', 'click', needDoc(togglePageNo));
 on('repFind', 'input', updateReplaceInfo);
 on('repCancel', 'click', () => $('replaceDialog').close());
 on('repGo', 'click', doReplace);
 on('repWith', 'keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!$('repGo').disabled) doReplace(); } });
 on('repFind', 'keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('repWith').focus(); } });
-on('dupPageBtn', 'click', needDoc(() => duplicatePage(S.cur)));
-on('imageBtn', 'click', needDoc(() => $('imgInput').click()));
-on('imgInput', 'change', (e) => {
-  const f = e.target.files?.[0];
-  e.target.value = '';
-  if (f) insertImageFile(f);
-});
-on('signBtn', 'click', openSignDialog);
-$('stampMenu').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { e.stopPropagation(); $('stampMenu').removeAttribute('open'); $('stampMenu').querySelector('summary').focus(); }
-});
-// ツールバーは横にスクロールするので、はんこのメニューは画面に固定して出す
-$('stampMenu').addEventListener('toggle', () => {
-  if (!$('stampMenu').open) return;
-  const r = $('stampMenu').querySelector('summary').getBoundingClientRect();
-  const list = $('stampMenu').querySelector('.stamp-list');
-  list.style.top = `${r.bottom + 6}px`;
-  list.style.left = `${Math.min(r.left, window.innerWidth - 260)}px`;
-});
-document.querySelectorAll('[data-stamp]').forEach((b) => b.addEventListener('click', () => {
-  if (!S.pages.length) return say('先にPDFを開いてください');
-  makeStamp(b.dataset.stamp, b.hasAttribute('data-date'));
-}));
-on('stampCustomForm', 'submit', (e) => {
-  e.preventDefault();
-  const t = $('stampCustom').value.trim();
-  if (!t || !S.pages.length) return;
-  makeStamp(t, $('stampCustomDate').checked);
-  $('stampMenu').removeAttribute('open');
-});
-on('selExtractBtn', 'click', extractPdf);
-on('selClearBtn', 'click', () => {
-  S.selected.clear();
-  document.querySelectorAll('#thumbList input[type=checkbox]').forEach((c) => (c.checked = false));
-  updateExtractBtn();
-  scheduleSave();
-});
-on('openInput', 'change', (e) => withFile(e.target, openFresh));
 // 最初の画面の「サンプルで試す」
 document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', async () => {
   try {
@@ -5095,24 +5019,6 @@ document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('cl
     say(`サンプルを開けませんでした: ${err.message}`);
   }
 }));
-on('mergeInput', 'change', (e) => withFile(e.target, mergeFile));
-on('annInput', 'change', async (e) => {
-  const f = e.target.files?.[0];
-  e.target.value = '';
-  if (f) await loadAnns(f).catch((err) => say(`読み込みに失敗: ${err.message}`));
-});
-// メニューは項目を選んだら閉じる
-document.querySelectorAll('.menu').forEach((m) => {
-  m.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (b && b.type !== 'submit' && !b.closest('form')) m.removeAttribute('open');
-  });
-});
-document.addEventListener('click', (e) => {
-  document.querySelectorAll('.menu[open]').forEach((m) => { if (!m.contains(e.target)) m.removeAttribute('open'); });
-});
-
-on('undoBtn', 'click', undo);
 // 編集モードの「終わる」：直したところがあれば、保存するか確かめてから終わる
 function editSig(ids) {
   const out = {};
@@ -5144,57 +5050,10 @@ on('doneSave', 'click', async () => {
   const ok = await exportPdf();
   if (ok) { setTool('select'); say('保存して、編集を終わりました'); }
 });
-on('redoBtn', 'click', redo);
-on('prevBtn', 'click', () => goPage(S.cur - 1));
-on('nextBtn', 'click', () => goPage(S.cur + 1));
-on('pageInput', 'change', (e) => { goPage(Number(e.target.value) - 1); e.target.blur(); });
-on('pageInput', 'keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-on('zoomInBtn', 'click', () => setZoom(S.zoom * 1.2));
-on('zoomOutBtn', 'click', () => setZoom(S.zoom / 1.2));
-on('fitBtn', 'click', () => fitWidth());
-on('fitPageBtn', 'click', () => fitPage());
-on('rotateBtn', 'click', needDoc(() => rotatePage(S.cur)));
-on('searchInput', 'keydown', (e) => { if (e.key === 'Enter') doSearch(); });
-on('searchInput', 'search', () => { if (!$('searchInput').value) doSearch(); });
-document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
-document.querySelectorAll('.swatch').forEach((b) => b.addEventListener('click', () => applyProp('color', b.dataset.color)));
-on('colorPick', 'change', (e) => applyProp('color', e.target.value));
-document.querySelectorAll('[data-width]').forEach((b) => b.addEventListener('click', () => applyProp('width', Number(b.dataset.width))));
-on('sizeSelect', 'change', (e) => applyProp('size', Number(e.target.value)));
-on('deleteAnnBtn', 'click', () => (S.tool === 'block' && S.selBlock ? deleteBlock(S.selBlock) : deleteSelectedAnn()));
-on('clearAnnBtn', 'click', () => {
-  if (!S.pages.length || !curItem().anns.length) return;
-  commit();
-  curItem().anns = [];
-  S.selAnn = null;
-  drawOverlay();
-  refreshThumbBadge();
-  scheduleSave();
-  say('このページの書き込みを消しました（⌘Z / Ctrl+Z で戻せます）');
-});
-
-// ツールのボタンにショートカットを添える
-document.querySelectorAll('[data-tool]').forEach((b) => {
-  const t = TOOLS[b.dataset.tool];
-  b.title = `${t.label}（${t.key.toUpperCase()}）`;
-  b.setAttribute('aria-label', t.label);
-  const cap = document.createElement('span');
-  cap.className = 'cap';
-  cap.textContent = t.short || t.label;
-  b.append(cap);
-});
-// ブラウザ標準のツールチップは出るのが遅いので、すぐ出る吹き出しに置き換える
-document.querySelectorAll('.toolbar [title], .viewbar [title], .topbar [title]').forEach((b) => {
-  b.dataset.tip = b.title;
-  b.removeAttribute('title');
-});
-
 window.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
   if (document.querySelector('dialog[open]')) return;
-  const menu = k === 'escape' && !e.isComposing && document.querySelector('.menu[open]');
-  if (menu) { menu.removeAttribute('open'); menu.querySelector('summary').focus(); return; }
   // 書き出し・開くは、入力欄にいても効かせる
   if (mod && k === 's') { e.preventDefault(); document.activeElement?.blur?.(); exportPdf({ as: e.shiftKey }); return; }
   if (mod && k === 'o') { e.preventDefault(); pickOpen(); return; }
@@ -5294,9 +5153,7 @@ window.addEventListener('drop', async (e) => {
 window.addEventListener('beforeunload', () => { if (saveTimer) saveNow(); });
 
 /* ---------- 起動 ---------- */
-syncSaveLabel();
-setTool('select');
-updateHistButtons();
+syncUi();
 restore()
   .then((ok) => {
     // はじめて来た人には、最初に使い方ガイドを見せる

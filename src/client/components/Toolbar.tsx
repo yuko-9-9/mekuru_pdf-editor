@@ -1,75 +1,70 @@
-import type { CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
+import { editor } from '../editorApi';
+import { TOOLS, type Tool } from '../tools';
+import { useUi } from '../ui';
+import { useChange } from '../useChange';
+import { StampMenu } from './StampMenu';
+
+const COLORS = [['#e5484d', '赤'], ['#f5a524', 'オレンジ'], ['#ffdd33', '黄'], ['#30a46c', '緑'], ['#0091ff', '青'], ['#1c2024', '黒']];
+const WIDTHS = [[1.5, '細い', 2], [3, 'ふつう', 4], [6, '太い', 7]] as const; // 太さ（pt）・名前・ボタンに描く線の太さ
+const SIZES = [10, 12, 16, 20, 28, 40];
+
+function ToolButton({ name }: { name: Tool }) {
+  const { tool } = useUi();
+  const t = TOOLS[name];
+  return (
+    <button type="button" data-tool={name} data-tip={`${t.label}（${t.key.toUpperCase()}）`} aria-label={t.label} aria-pressed={tool === name} onClick={() => editor.setTool?.(name)}>
+      <svg><use href={`#i-${t.icon}`}/></svg><span className="cap">{t.short}</span>
+    </button>
+  );
+}
+const Tools = ({ names }: { names: Tool[] }) => names.map((name) => <ToolButton key={name} name={name} />);
+
+// 「ほかの色」
+function ColorPick({ color }: { color: string }) {
+  const input = useChange((el) => editor.setProp?.('color', el.value));
+  useEffect(() => {
+    input.current!.value = /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000';
+  }, [input, color]);
+  return <input ref={input} id="colorPick" type="color" aria-label="ほかの色" />;
+}
 
 // 書き込みツールと、色・太さ・文字の大きさ
 export function Toolbar() {
+  const { target, color, width, size, canDelete } = useUi();
   return (
     <div className="toolbar" role="toolbar" aria-label="書き込みツール">
+      <div className="tool-group"><Tools names={['select']} /></div>
       <div className="tool-group">
-        <button type="button" data-tool="select"><svg><use href="#i-select"/></svg></button>
+        <Tools names={['block']} />
+        <button id="aiBtn" type="button" className="insert ai-btn" data-tip="Claudeで添削・構成の見直し" onClick={() => editor.toggleAi?.()}><svg><use href="#i-sparkle"/></svg><span className="cap">AI添削</span></button>
       </div>
+      <div className="tool-group"><Tools names={['text', 'retext', 'note', 'pen', 'hi']} /></div>
+      <div className="tool-group"><Tools names={['rect', 'ellipse', 'arrow', 'white']} /></div>
       <div className="tool-group">
-        <button type="button" data-tool="block"><svg><use href="#i-edit"/></svg></button>
-        <button id="aiBtn" type="button" className="insert ai-btn" title="Claudeで添削・構成の見直し"><svg><use href="#i-sparkle"/></svg><span className="cap">AI添削</span></button>
+        <button id="imageBtn" type="button" className="insert" data-tip="画像を入れる" onClick={() => editor.pickImage?.()}><svg><use href="#i-image"/></svg><span className="cap">画像</span></button>
+        <button id="signBtn" type="button" className="insert" data-tip="手書きの署名を入れる" onClick={() => editor.sign?.()}><svg><use href="#i-sign"/></svg><span className="cap">署名</span></button>
+        <StampMenu />
       </div>
-      <div className="tool-group">
-        <button type="button" data-tool="text"><svg><use href="#i-text"/></svg></button>
-        <button type="button" data-tool="retext"><svg><use href="#i-retext"/></svg></button>
-        <button type="button" data-tool="note"><svg><use href="#i-note"/></svg></button>
-        <button type="button" data-tool="pen"><svg><use href="#i-pen"/></svg></button>
-        <button type="button" data-tool="hi"><svg><use href="#i-marker"/></svg></button>
-      </div>
-      <div className="tool-group">
-        <button type="button" data-tool="rect"><svg><use href="#i-rect"/></svg></button>
-        <button type="button" data-tool="ellipse"><svg><use href="#i-ellipse"/></svg></button>
-        <button type="button" data-tool="arrow"><svg><use href="#i-arrow"/></svg></button>
-        <button type="button" data-tool="white"><svg><use href="#i-white"/></svg></button>
-      </div>
-      <div className="tool-group">
-        <button id="imageBtn" type="button" className="insert" title="画像を入れる"><svg><use href="#i-image"/></svg><span className="cap">画像</span></button>
-        <button id="signBtn" type="button" className="insert" title="手書きの署名を入れる"><svg><use href="#i-sign"/></svg><span className="cap">署名</span></button>
-        <details className="menu" id="stampMenu">
-          <summary className="insert" title="はんこを押す"><svg><use href="#i-stamp"/></svg><span className="cap">はんこ</span></summary>
-          <div className="menu-list stamp-list">
-            <button type="button" data-stamp="承認" data-date><span className="stamp-prev">承認</span><small>日付入り</small></button>
-            <button type="button" data-stamp="確認済" data-date><span className="stamp-prev">確認済</span><small>日付入り</small></button>
-            <button type="button" data-stamp="受領" data-date><span className="stamp-prev">受領</span><small>日付入り</small></button>
-            <button type="button" data-stamp="済"><span className="stamp-prev">済</span></button>
-            <button type="button" data-stamp="至急"><span className="stamp-prev">至急</span></button>
-            <hr />
-            <form id="stampCustomForm" className="stamp-custom">
-              <input id="stampCustom" type="text" maxLength={12} placeholder="好きな文字（例：山田）" aria-label="はんこの文字" />
-              <label><input id="stampCustomDate" type="checkbox" /> 日付</label>
-              <button type="submit" className="btn small primary">押す</button>
-            </form>
-          </div>
-        </details>
-      </div>
-      <div className="tool-group props">
+      <div className="tool-group props" data-target={target}>
         <div className="swatches" role="group" aria-label="色">
-          <button type="button" className="swatch" data-color="#e5484d" style={{ '--c': '#e5484d' } as CSSProperties} title="赤" aria-label="赤"></button>
-          <button type="button" className="swatch" data-color="#f5a524" style={{ '--c': '#f5a524' } as CSSProperties} title="オレンジ" aria-label="オレンジ"></button>
-          <button type="button" className="swatch" data-color="#ffdd33" style={{ '--c': '#ffdd33' } as CSSProperties} title="黄" aria-label="黄"></button>
-          <button type="button" className="swatch" data-color="#30a46c" style={{ '--c': '#30a46c' } as CSSProperties} title="緑" aria-label="緑"></button>
-          <button type="button" className="swatch" data-color="#0091ff" style={{ '--c': '#0091ff' } as CSSProperties} title="青" aria-label="青"></button>
-          <button type="button" className="swatch" data-color="#1c2024" style={{ '--c': '#1c2024' } as CSSProperties} title="黒" aria-label="黒"></button>
-          <label className="swatch custom" title="ほかの色"><input id="colorPick" type="color" defaultValue="#e5484d" aria-label="ほかの色" /></label>
+          {COLORS.map(([c, name]) => (
+            <button key={c} type="button" className="swatch" data-color={c} style={{ '--c': c } as CSSProperties} data-tip={name} aria-label={name} aria-pressed={c === color} onClick={() => editor.setProp?.('color', c)} />
+          ))}
+          <label className="swatch custom" data-tip="ほかの色"><ColorPick color={color} /></label>
         </div>
         <div className="widths prop-line" role="group" aria-label="線の太さ">
-          <button type="button" data-width="1.5" title="細い" aria-label="細い"><i style={{ '--w': '2px' } as CSSProperties}></i></button>
-          <button type="button" data-width="3" title="ふつう" aria-label="ふつう"><i style={{ '--w': '4px' } as CSSProperties}></i></button>
-          <button type="button" data-width="6" title="太い" aria-label="太い"><i style={{ '--w': '7px' } as CSSProperties}></i></button>
+          {WIDTHS.map(([w, name, line]) => (
+            <button key={w} type="button" data-width={w} data-tip={name} aria-label={name} aria-pressed={w === width} onClick={() => editor.setProp?.('width', w)}><i style={{ '--w': `${line}px` } as CSSProperties}></i></button>
+          ))}
         </div>
-        <select id="sizeSelect" className="prop-text" aria-label="文字の大きさ" title="文字の大きさ">
-          <option value="10">10pt</option>
-          <option value="12">12pt</option>
-          <option value="16">16pt</option>
-          <option value="20">20pt</option>
-          <option value="28">28pt</option>
-          <option value="40">40pt</option>
+        <select id="sizeSelect" className="prop-text" aria-label="文字の大きさ" data-tip="文字の大きさ" value={size} onChange={(e) => editor.setProp?.('size', Number(e.target.value))}>
+          {/* 一覧にない大きさ（元のPDFの文字など）は、選択肢を足して見せる */}
+          {(SIZES.includes(size) ? SIZES : [...SIZES, size]).map((n) => <option key={n} value={n}>{`${n}pt`}</option>)}
         </select>
       </div>
       <div className="tool-group">
-        <button id="deleteAnnBtn" type="button" title="選んだ書き込みを削除（Delete）" aria-label="選んだ書き込みを削除"><svg><use href="#i-trash"/></svg><span className="cap">削除</span></button>
+        <button id="deleteAnnBtn" type="button" data-tip="選んだ書き込みを削除（Delete）" aria-label="選んだ書き込みを削除" disabled={!canDelete} onClick={() => editor.deleteSelected?.()}><svg><use href="#i-trash"/></svg><span className="cap">削除</span></button>
       </div>
     </div>
   );

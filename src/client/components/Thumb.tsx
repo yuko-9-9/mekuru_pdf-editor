@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { editor } from '../editorApi';
 import type { PageInfo } from '../ui';
+import { IconButton } from './IconButton';
 
 // ページの小さい絵。見えたものから描く（ページが多くても重くならないように）
 function Picture({ id, look }: { id: string; look: string }) {
@@ -26,14 +27,6 @@ function Picture({ id, look }: { id: string; look: string }) {
   return <canvas ref={canvas} />;
 }
 
-function RowButton({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
-  return (
-    <button type="button" className="icon-btn small" title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); onClick(); }}>
-      <svg><use href={`#i-${icon}`}/></svg>
-    </button>
-  );
-}
-
 type Props = PageInfo & {
   index: number;
   current: boolean;
@@ -56,11 +49,11 @@ export const Thumb = memo(function Thumb({ id, anns, checked, look, index, curre
           onClick={(e) => e.stopPropagation()} onChange={(e) => editor.checkPage?.(id, e.target.checked)}
         />
         <span>{index + 1}</span>
-        <RowButton icon="up" label="前へ移動" onClick={() => editor.movePage?.(index, index - 1)} />
-        <RowButton icon="down" label="後ろへ移動" onClick={() => editor.movePage?.(index, index + 1)} />
-        <RowButton icon="rotate" label="回転" onClick={() => editor.rotatePage?.(index)} />
-        <RowButton icon="copy" label="このページを複製" onClick={() => editor.duplicatePage?.(index)} />
-        <RowButton icon="trash" label="このページを削除" onClick={() => editor.deletePage?.(index)} />
+        <IconButton icon="up" label="前へ移動" onClick={() => editor.movePage?.(index, index - 1)} />
+        <IconButton icon="down" label="後ろへ移動" onClick={() => editor.movePage?.(index, index + 1)} />
+        <IconButton icon="rotate" label="回転" onClick={() => editor.rotatePage?.(index)} />
+        <IconButton icon="copy" label="このページを複製" onClick={() => editor.duplicatePage?.(index)} />
+        <IconButton icon="trash" label="このページを削除" onClick={() => editor.deletePage?.(index)} />
       </div>
     </li>
   );

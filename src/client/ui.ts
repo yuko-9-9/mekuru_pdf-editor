@@ -6,15 +6,27 @@ export type PageInfo = {
   id: string;
   anns: number; // 書き込みの数
   checked: boolean;
+  flow: boolean; // 編集モードのブロックに分けてあるか
   look: string; // 中身の版。変わったら、小さい絵を描き直す
 };
 
 // 画面の状態。React の部品と editor.mjs の両方から読み書きできるように、React の外に置く
 export type Ui = {
-  // 使い方ガイドとショートカット一覧
-  guide: boolean;
+  // 開いているダイアログ
+  guide: boolean; // 使い方ガイド
   guideStep: number;
-  help: boolean;
+  help: boolean; // ショートカット一覧
+  leave: boolean; // 最初の画面に戻る前の確認
+  done: number | null; // 編集モードを終わる前の確認。直した文字の数
+  overwrite: string | null; // 上書きの確認。ファイルの名前
+  replace: boolean; // 文字の置き換え
+  find: string; // 置き換えで探す文字
+  sign: boolean; // 署名
+
+  hint: boolean; // はじめて使うときのヒント
+  notice: string; // 下に少しのあいだ出るお知らせ
+  showNotice: boolean;
+  searchText: string; // 検索欄の文字
 
   // ここから下は、editor.mjs が変わるたびに書き込む
   doc: string; // 開いているPDFの名前とページ数
@@ -24,7 +36,6 @@ export type Ui = {
   page: number; // いま見ているページ（1から）
   dropPage: string | null; // 編集モードで動かしているブロックの下にある、左の一覧のページ
   zoom: number;
-  inFlow: boolean; // いま見ているページを、編集モードのブロックに分けてあるか
   pageNo: boolean; // ページ番号を入れるか
   canUndo: boolean;
   canRedo: boolean;
@@ -40,8 +51,9 @@ export type Ui = {
 };
 
 let ui: Ui = {
-  guide: false, guideStep: 0, help: false,
-  doc: '', saved: '', file: null, pages: [], page: 1, dropPage: null, zoom: 1, inFlow: false, pageNo: false,
+  guide: false, guideStep: 0, help: false, leave: false, done: null, overwrite: null, replace: false, find: '', sign: false,
+  hint: false, notice: '', showNotice: false, searchText: '',
+  doc: '', saved: '', file: null, pages: [], page: 1, dropPage: null, zoom: 1, pageNo: false,
   canUndo: false, canRedo: false, searchInfo: '', hits: [],
   tool: 'select', target: 'select', color: '#e5484d', width: 3, size: 16, canDelete: false,
 };
@@ -77,3 +89,31 @@ export const showGuideStep = (guideStep: number) => setUi({ guideStep });
 export const closeGuide = () => setUi({ guide: false });
 export const openHelp = () => setUi({ help: true });
 export const closeHelp = () => setUi({ help: false });
+
+const HINT_CLOSED = 'mekuru.hintClosed';
+export const showHint = () => setUi({ hint: !localStorage.getItem(HINT_CLOSED) });
+export function closeHint() {
+  localStorage.setItem(HINT_CLOSED, '1');
+  setUi({ hint: false });
+}
+
+let noticeTimer = 0;
+export function say(notice: string) {
+  window.clearTimeout(noticeTimer);
+  setUi({ notice, showNotice: !!notice });
+  if (notice) noticeTimer = window.setTimeout(() => setUi({ showNotice: false }), 4000);
+}
+
+// 上書きしてよいか聞いて、答えを待つ
+type Answer = 'ok' | 'as' | null; // 上書き・別の名前で保存・やめる
+let answer: (a: Answer) => void;
+export function askOverwrite(name: string) {
+  setUi({ overwrite: name });
+  return new Promise<Answer>((resolve) => {
+    answer = resolve;
+  });
+}
+export function answerOverwrite(a: Answer) {
+  setUi({ overwrite: null });
+  answer(a);
+}

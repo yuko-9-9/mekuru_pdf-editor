@@ -1,6 +1,6 @@
 import type { ChangeEvent, ReactNode } from 'react';
 import { editor } from '../editorApi';
-import { canPick, openGuide, useUi } from '../ui';
+import { canPick, openGuide, setUi, useUi } from '../ui';
 import { Menu } from './Menu';
 
 // 選んだファイルを渡す。同じファイルをもう一度選んでも動くように、選んだ内容は消しておく
@@ -19,13 +19,13 @@ const Item = ({ id, icon, note, danger, disabled, onClick, children }: ItemProps
 
 // 「…」メニュー
 function MoreMenu() {
-  const { inFlow, pages, page, pageNo } = useUi();
+  const { pages, page, pageNo } = useUi();
   const checked = pages.filter((p) => p.checked).length;
   return (
     <Menu className="needs-doc" buttonClass="icon-btn" tip="その他" label="その他" role="menu" button={<svg><use href="#i-more"/></svg>}>
       <Item id="blankPageBtn" icon="page-plus" onClick={() => editor.addBlankPage?.()}>白紙のページを追加</Item>
       <Item id="dupPageBtn" icon="copy" onClick={() => editor.duplicatePage?.(page - 1)}>このページを複製</Item>
-      {inFlow
+      {pages[page - 1]?.flow
         ? <Item id="revertFlowBtn" icon="undo" note="ブロックで直した内容は消えます" onClick={() => editor.revertEdit?.()}>編集モードをやめて元に戻す</Item>
         : <Item id="convertFlowBtn" icon="blocks" note="段落ごとに直す・並べ替える" onClick={() => editor.startEdit?.()}>編集モードにする</Item>}
       <Item id="extractBtn" icon="extract" note="左の一覧でチェック" disabled={!checked} onClick={() => editor.extract?.()}>{`チェックしたページを抽出（${checked}）`}</Item>
@@ -58,7 +58,7 @@ function SaveButton() {
 
 // 上のバー：ファイル名、元に戻す、検索、開く・結合・「…」メニュー・保存
 export function TopBar() {
-  const { doc, saved, canUndo, canRedo, searchInfo } = useUi();
+  const { doc, saved, canUndo, canRedo, searchText, searchInfo } = useUi();
   return (
     <header className="topbar">
       <a className="brand" href="./" id="homeBtn" aria-label="mekuru（最初の画面に戻る）" data-tip="最初の画面に戻る" onClick={(e) => { e.preventDefault(); editor.home?.(); }}>
@@ -77,8 +77,8 @@ export function TopBar() {
         <svg><use href="#i-search"/></svg>
         <input
           id="searchInput" type="search" placeholder="文字を検索" aria-label="文字を検索"
-          onKeyDown={(e) => { if (e.key === 'Enter') editor.search?.(e.currentTarget.value); }}
-          onChange={(e) => { if (!e.target.value) editor.search?.(''); }}
+          value={searchText} onKeyDown={(e) => { if (e.key === 'Enter') editor.search?.(); }}
+          onChange={(e) => { setUi({ searchText: e.target.value }); if (!e.target.value) editor.search?.(); }}
         />
         <span id="searchInfo">{searchInfo}</span>
       </label>

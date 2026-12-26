@@ -4,11 +4,14 @@ import type { Tool } from './tools';
 type Editor = {
   // 開く・保存
   home(): void;
+  leave(): void; // 保存せずに閉じて、最初の画面へ
   open(): void;
   openFile(file: File): void;
+  openSample(file: string, name: string): void;
+  dropFiles(data: DataTransfer): void;
   merge(): void;
   mergeFile(file: File): void;
-  save(): void;
+  save(): Promise<boolean>; // 保存できたか
   saveAs(): void;
   download(): void;
   print(): void;
@@ -30,7 +33,7 @@ type Editor = {
   fitPage(): void;
   addBlankPage(): void;
   togglePageNo(): void;
-  search(text: string): void;
+  search(): void; // 検索欄の文字で探す
   // 書き込みと編集
   undo(): void;
   redo(): void;
@@ -39,13 +42,18 @@ type Editor = {
   setProp(prop: 'width' | 'size', value: number): void;
   deleteSelected(): void;
   startEdit(): void;
+  finishEdit(): void; // 「終わる」。直した所があれば、保存するか確かめる
+  endEdit(message: string): void;
   revertEdit(): void;
   toggleAi(): void;
   pickImage(): void;
   imageFile(file: File): void;
+  insertImage(src: string, w: number, h: number, widthPt: number): void;
   sign(): void;
   stamp(text: string, dated: boolean): void;
   replaceText(): void;
+  countWord(word: string): number; // 置き換えられる所に、いくつあるか
+  replaceWord(word: string, to: string): void;
   countText(): void;
   clearAnns(): void;
   saveAnns(): void;

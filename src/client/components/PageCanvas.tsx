@@ -1,4 +1,6 @@
-// ページを描く所。絵・書き込み・編集モードの層を重ねる（中身は editor.mjs が描く）
+import { MarkPop } from './MarkPop';
+
+// ページを描く所。絵・書き込み・編集モードの層を重ねる（変更点の吹き出しのほかは、中身を editor.mjs が描く）
 export function PageCanvas() {
   return (
     <div id="pageWrap">
@@ -9,7 +11,7 @@ export function PageCanvas() {
       <div id="flowLayer" hidden></div>
       <textarea id="flowEditor" className="flow-editor" rows={1} spellCheck={false} hidden aria-label="段落を直す"></textarea>
       <div id="pageNos" aria-hidden="true"></div>
-      <div id="markPop" className="mark-pop" role="dialog" aria-label="添削の変更点" hidden></div>
+      <MarkPop />
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import type { Mode, Paragraph } from '../prompt';
+import type { Reply } from './ai';
 import type { Tool } from './tools';
 
 // React の部品から editor.mjs を動かす窓口。中身は、editor.mjs が読み込まれたときに入る
@@ -45,16 +47,27 @@ type Editor = {
   finishEdit(): void; // 「終わる」。直した所があれば、保存するか確かめる
   endEdit(message: string): void;
   revertEdit(): void;
+  // AI添削
   toggleAi(): void;
+  aiBlocks(scope: 'page' | 'all'): Promise<Paragraph[] | null>; // 頼む段落。編集モードでなければ、先に変える
+  applyAi(mode: Mode, ids: string[] | null, reply: Reply): void; // 返事を段落に入れて、新しい版にする。ids は頼んだ段落
+  restoreVersion(index: number): void;
+  showMark(id: string): void; // 変更点のある所まで動かして、吹き出しを開く
+  rejectMark(id: string): void;
+  acceptMark(id: string): void;
+  acceptAllMarks(): void;
+  // 画像・署名・はんこ
   pickImage(): void;
   imageFile(file: File): void;
   insertImage(src: string, w: number, h: number, widthPt: number): void;
   sign(): void;
   stamp(text: string, dated: boolean): void;
+  // 文字
   replaceText(): void;
   countWord(word: string): number; // 置き換えられる所に、いくつあるか
   replaceWord(word: string, to: string): void;
   countText(): void;
+  // 書き込みのファイル
   clearAnns(): void;
   saveAnns(): void;
   loadAnns(): void;

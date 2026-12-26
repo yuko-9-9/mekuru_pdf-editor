@@ -23,13 +23,12 @@ import { useUi } from './ui';
 
 // いちばん外の枠。PDFを開いているか・編集モードかで、見た目を切り替える
 function Frame({ children }: { children: ReactNode }) {
-  const { pages, tool } = useUi();
-  return <div className={`app ${!pages.length ? 'empty' : tool === 'block' ? 'flow-on' : ''}`}>{children}</div>;
+  const { pages, tool, ai } = useUi();
+  return <div className={`app ${!pages.length ? 'empty' : tool === 'block' ? 'flow-on' : ''} ${ai ? 'ai-open' : ''}`}>{children}</div>;
 }
 
 // 画面の骨組み。
-// AI添削（AiPanel）と、ページを描く所（PageCanvas）は、まだ editor.mjs が id で探して表示や動きをつけているので、
-// 状態を持たせて描き直さないこと（移し終えた部品から React に任せる）
+// ページを描く所（PageCanvas）は、まだ editor.mjs が id で探して中身を描いているので、状態を持たせて描き直さないこと
 export function App() {
   useEffect(() => {
     void import('./editor.mjs');

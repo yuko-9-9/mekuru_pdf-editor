@@ -1,7 +1,9 @@
 import * as PDFLib from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
+import { isBox, arrowHead, lineAt, moveAnn, rotateAnn } from './annotations';
 import { editor as commands } from './editorApi';
+import { FONTS, LINE_H, TEXT_FONT } from './fonts';
 import { TOOLS } from './tools';
 import { askOverwrite, canPick, getUi, guideSeen, openGuide, say, setUi, showHint } from './ui';
 
@@ -9,7 +11,6 @@ pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('pdfCanvas');
-const overlay = $('annOverlay');
 
 let uid = 1;
 let editStart = null; // 編集モードに入ったときの中身（「終わる」で直したかどうかを見る）
@@ -267,7 +268,6 @@ async function closeDoc() {
   S.selAnn = null;
   hist.undo = [];
   hist.redo = [];
-  overlay.innerHTML = '';
   canvas.width = canvas.height = 0;
   canvas.style.width = canvas.style.height = '0';
   dropHits();
@@ -281,7 +281,7 @@ const view = { W: 0, H: 0 };
 async function render() {
   if (!S.pages.length) {
     leaveStack();
-    syncUi();
+    drawOverlay();
     return;
   }
   const item = curItem();
@@ -312,14 +312,10 @@ async function render() {
   }
   view.W = vp.width;
   view.H = vp.height;
-  overlay.setAttribute('viewBox', `0 0 ${vp.width} ${vp.height}`);
-  overlay.style.width = `${vp.width}px`;
-  overlay.style.height = `${vp.height}px`;
   afterRender();
 }
 function afterRender() {
   drawOverlay();
-  if (editing) placeEditor();
   drawFlowLayer();
   drawPageNos();
   if (flowEd) placeFlowEditor();
@@ -341,7 +337,7 @@ function goPage(i) {
     return;
   }
   if (i === S.cur) { render(); return; }
-  closeEditor(true);
+  closeEditor();
   if (flowEd) closeFlowEditor(true);
   closeMarkPop();
   S.cur = i;
@@ -430,36 +426,14 @@ async function movePage(from, to) {
   scheduleSave();
 }
 
-// ページを右に90度回したとき、書き込みも中身に合わせて一緒に回す
-// 位置は画面上の割合なので (u, v) → (1 − v, u)。W×H のページが H×W になる
-function rotateAnn(a, W, H) {
-  const P = ([u, v]) => [1 - v, u];
-  if (a.type === 'ink') a.points = a.points.map(P);
-  else if (a.type === 'arrow') {
-    [a.x1, a.y1] = P([a.x1, a.y1]);
-    [a.x2, a.y2] = P([a.x2, a.y2]);
-  } else if (a.type === 'image') {
-    // 画像は向きを変えず、中心だけ動かす（見た目の大きさはそのまま）
-    const [cx, cy] = P([a.x + a.w / 2, a.y + a.h / 2]);
-    let w = (a.w * W) / H, h = (a.h * H) / W;
-    const k = Math.min(1, 1 / w, 1 / h);
-    w *= k; h *= k;
-    Object.assign(a, { x: Math.max(0, Math.min(1 - w, cx - w / 2)), y: Math.max(0, Math.min(1 - h, cy - h / 2)), w, h });
-  } else if (BOX_TYPES.has(a.type)) {
-    Object.assign(a, { x: 1 - (a.y + a.h), y: a.x, w: a.h, h: a.w });
-  } else {
-    [a.x, a.y] = P([a.x, a.y]);
-  }
-}
-
 async function rotatePage(i) {
   if (S.pages[i].flowOf) return say('編集モードのページは回転できません');
-  closeEditor(true);
+  closeEditor();
   commit();
   const item = S.pages[i];
   const pdfPage = await getPage(item);
   const vp = pdfPage.getViewport({ scale: 1, rotation: pageRot(pdfPage, item) });
-  item.anns.forEach((a) => rotateAnn(a, vp.width, vp.height));
+  item.anns = item.anns.map((a) => rotateAnn(a, vp.width, vp.height));
   item.rot = (item.rot + 90) % 360;
   if (i === S.cur) await fitPage(false);
   await renderAll();
@@ -554,16 +528,6 @@ async function search() {
 }
 
 /* ---------- 注釈・書き込み ---------- */
-// 種類: hi（マーカー）ink（ペン）note（付箋メモ）text（文字）rect（四角）ellipse（丸）arrow（矢印）white（白で隠す）image（画像・署名・はんこ）
-// 位置は画面上の左上を原点にした 0〜1 の割合。大きさ（線・文字）は pt で持つ
-const BOX_TYPES = new Set(['hi', 'rect', 'ellipse', 'white', 'image']);
-const LINE_H = 1.3;
-const TEXT_FONT = 'system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
-const FONTS = {
-  sans: TEXT_FONT,
-  serif: '"Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "Times New Roman", serif',
-  mono: 'ui-monospace, Menlo, Consolas, "Noto Sans Mono", monospace',
-};
 const fontOf = (a) => FONTS[a.font] || TEXT_FONT;
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -574,12 +538,6 @@ function el(name, attrs = {}) {
 }
 
 const pathD = (pts, W, H) => pts.map((p, k) => `${k ? 'L' : 'M'}${p[0] * W} ${p[1] * H}`).join(' ');
-
-function arrowHead(x1, y1, x2, y2, len) {
-  const ang = Math.atan2(y2 - y1, x2 - x1);
-  const a1 = ang + Math.PI * 0.82, a2 = ang - Math.PI * 0.82;
-  return [[x2 + Math.cos(a1) * len, y2 + Math.sin(a1) * len], [x2 + Math.cos(a2) * len, y2 + Math.sin(a2) * len]];
-}
 
 function textNode(a, x, y, z, withHalo) {
   const size = a.size || 12;
@@ -601,8 +559,6 @@ function textNode(a, x, y, z, withHalo) {
 function annNode(a, W, H, z) {
   const g = el('g', { class: `ann ${a.type}`, 'data-id': a.id });
   const w = a.width || 3;
-  // 大きさを変えている途中で幅や高さがマイナスになっても描けるようにする
-  if (BOX_TYPES.has(a.type) && (a.w < 0 || a.h < 0)) { a = { ...a }; normBox(a); }
   if (a.type === 'hi') {
     g.append(el('rect', { x: a.x * W, y: a.y * H, width: a.w * W, height: a.h * H, fill: a.color, 'fill-opacity': 0.45, style: 'mix-blend-mode:multiply' }));
   } else if (a.type === 'image') {
@@ -639,21 +595,15 @@ function annNode(a, W, H, z) {
   return g;
 }
 
-// 画面の大きさは書き出しPDFと同じ比率（pt × 倍率）で描く
+// 書き込みを描き直す（AnnOverlay）。ページの絵とずれないように、描いたときの大きさと倍率も渡す
 function drawOverlay() {
-  if (!S.pages.length) return;
   const item = curItem();
-  const { W, H } = view;
-  const z = S.zoom;
-  overlay.innerHTML = '';
-  overlay.dataset.tool = S.tool;
-  for (const a of item.anns) {
-    if (editing?.ann === a) continue;
-    const g = annNode(a, W, H, z);
-    overlay.append(g);
-    if (a.id === S.selAnn) drawSelection(g, a, W, H);
-  }
-  if (gesture?.preview) overlay.append(gesture.preview);
+  setUi({
+    view: { id: item?.key ?? '', w: view.W, h: view.H, zoom: S.zoom },
+    anns: (item?.anns ?? []).map((a) => ({ ...a })),
+    selAnn: S.selAnn,
+    stacked: !!stack,
+  });
   syncUi();
   // 編集モード中は、重ねた画像などはブロックの画面に描く
   if (stack && S.tool === 'block' && !drawOverlay.q) {
@@ -662,199 +612,25 @@ function drawOverlay() {
   }
 }
 
-function drawSelection(g, a, W, H) {
-  const bb = g.getBBox();
-  const pad = BOX_TYPES.has(a.type) ? 0 : 4;
-  overlay.append(el('rect', {
-    x: bb.x - pad, y: bb.y - pad, width: bb.width + pad * 2, height: bb.height + pad * 2,
-    class: 'sel-box', fill: 'none',
-  }));
-  const handle = (cx, cy, name) => overlay.append(el('circle', { cx, cy, r: 7, class: `handle h-${name}`, 'data-handle': name }));
-  if (BOX_TYPES.has(a.type)) {
-    const [x1, y1, x2, y2] = [a.x * W, a.y * H, (a.x + a.w) * W, (a.y + a.h) * H];
-    handle(x1, y1, 'tl');
-    handle(x2, y1, 'tr');
-    handle(x1, y2, 'bl');
-    handle(x2, y2, 'br');
-  }
-  if (a.type === 'arrow') {
-    handle(a.x1 * W, a.y1 * H, 'p1');
-    handle(a.x2 * W, a.y2 * H, 'p2');
-  }
-}
-
-function svgPoint(evt) {
-  const r = overlay.getBoundingClientRect();
-  return {
-    u: Math.max(0, Math.min(1, (evt.clientX - r.left) / r.width)),
-    v: Math.max(0, Math.min(1, (evt.clientY - r.top) / r.height)),
-  };
-}
-
-function moveAnn(a, du, dv) {
-  if (a.type === 'ink') a.points = a.points.map(([u, v]) => [u + du, v + dv]);
-  else if (a.type === 'arrow') { a.x1 += du; a.y1 += dv; a.x2 += du; a.y2 += dv; }
-  else { a.x += du; a.y += dv; }
-}
-
-function normBox(a) {
-  if (a.w < 0) { a.x += a.w; a.w = -a.w; }
-  if (a.h < 0) { a.y += a.h; a.h = -a.h; }
-}
-
 const findAnn = (id) => curItem()?.anns.find((x) => x.id === id);
-
-let gesture = null;
-let lastTap = { id: null, t: 0 };
-overlay.addEventListener('pointerdown', (evt) => {
-  if (!S.pages.length || evt.button > 0) return;
-  if (editing) { closeEditor(true); return; }
-  const { u, v } = svgPoint(evt);
-  const { W, H } = view;
-  const item = curItem();
-  evt.preventDefault();
-  const handle = evt.target.closest('[data-handle]');
-  if (handle && S.selAnn) {
-    overlay.setPointerCapture(evt.pointerId);
-    const a = findAnn(S.selAnn);
-    const h = handle.dataset.handle;
-    // 動かす角の反対側を固定する
-    const fixed = BOX_TYPES.has(a.type)
-      ? [h.includes('l') ? a.x + a.w : a.x, h.includes('t') ? a.y + a.h : a.y]
-      : null;
-    const ratio = a.type === 'image' ? (a.w * W) / (a.h * H) : 0;
-    gesture = { kind: 'resize', a, handle: h, fixed, ratio, before: histState(), moved: false };
-    return;
-  }
-  const hit = evt.target.closest('[data-id]');
-  const hitAnn = hit && findAnn(hit.dataset.id);
-  const isText = (x) => x && (x.type === 'text' || x.type === 'note');
-  // ダブルクリック（同じ書き込みを短い間に2回）、または文字ツールで既存の文字をクリックしたら、その文字を直す
-  // pointerdown の detail はブラウザーによって 0 なので、自分で間隔を測る
-  const dbl = hitAnn && lastTap.id === hitAnn.id && evt.timeStamp - lastTap.t < 450;
-  lastTap = { id: hitAnn?.id, t: evt.timeStamp };
-  if (isText(hitAnn) && (dbl || S.tool === 'text' || S.tool === 'note')) {
-    S.selAnn = hitAnn.id;
-    openEditor(hitAnn);
-    return;
-  }
-  if (S.tool === 'select' || (hit && hit.dataset.id === S.selAnn)) {
-    S.selAnn = hit ? hit.dataset.id : null;
-    drawOverlay();
-    if (!hit) return;
-    overlay.setPointerCapture(evt.pointerId);
-    gesture = { kind: 'move', a: findAnn(S.selAnn), u0: u, v0: v, before: histState(), moved: false };
-    return;
-  }
-  S.selAnn = null;
-  overlay.setPointerCapture(evt.pointerId);
-  if (S.tool === 'note' || S.tool === 'text') {
-    openEditor({ type: S.tool, x: u, y: v });
-    return;
-  }
-  if (S.tool === 'retext') {
-    retextAt(u, v);
-    return;
-  }
-  const z = S.zoom;
-  if (BOX_TYPES.has(S.tool)) {
-    const a = { type: S.tool, x: u, y: v, w: 0, h: 0, color: S.color, width: S.width };
-    gesture = { kind: 'box', a, u0: u, v0: v };
-  } else if (S.tool === 'arrow') {
-    const a = { type: 'arrow', x1: u, y1: v, x2: u, y2: v, color: S.color, width: S.width };
-    gesture = { kind: 'arrow', a };
-  } else if (S.tool === 'pen') {
-    const a = { type: 'ink', points: [[u, v]], color: S.color, width: S.width };
-    gesture = { kind: 'pen', a };
-  }
-  if (gesture) {
-    gesture.preview = annNode(gesture.a, W, H, z);
-    overlay.append(gesture.preview);
-  }
-});
-
-overlay.addEventListener('pointermove', (evt) => {
-  if (!gesture) return;
-  const { u, v } = svgPoint(evt);
-  const { W, H } = view;
-  const g = gesture;
-  if (g.kind === 'move') {
-    moveAnn(g.a, u - g.u0, v - g.v0);
-    g.u0 = u;
-    g.v0 = v;
-    g.moved = true;
-    drawOverlay();
-    return;
-  }
-  if (g.kind === 'resize') {
-    if (g.fixed) {
-      const [fx, fy] = g.fixed;
-      let w = u - fx, h = v - fy;
-      if (g.ratio) {
-        // 画像は縦横比を保つ（大きいほうの動きに合わせる）
-        const wp = Math.abs(w) * W, hp = Math.abs(h) * H;
-        if (wp / g.ratio > hp) h = Math.sign(h || 1) * (wp / g.ratio) / H;
-        else w = Math.sign(w || 1) * (hp * g.ratio) / W;
-      }
-      // 小さくなりすぎず、ページからはみ出さないようにする
-      const minW = 12 / W, minH = 12 / H;
-      if (Math.abs(w) < minW) w = Math.sign(w || 1) * minW;
-      if (Math.abs(h) < minH) h = Math.sign(h || 1) * minH;
-      const maxW = w > 0 ? 1 - fx : fx, maxH = h > 0 ? 1 - fy : fy;
-      let k = Math.min(1, maxW / Math.abs(w), maxH / Math.abs(h));
-      if (!g.ratio) { w = Math.sign(w) * Math.min(Math.abs(w), maxW); h = Math.sign(h) * Math.min(Math.abs(h), maxH); k = 1; }
-      Object.assign(g.a, { x: fx, y: fy, w: w * k, h: h * k });
-    } else if (g.handle === 'p1') { g.a.x1 = u; g.a.y1 = v; }
-    else { g.a.x2 = u; g.a.y2 = v; }
-    g.moved = true;
-    drawOverlay();
-    return;
-  }
-  if (g.kind === 'box') {
-    Object.assign(g.a, { x: Math.min(u, g.u0), y: Math.min(v, g.v0), w: Math.abs(u - g.u0), h: Math.abs(v - g.v0) });
-  } else if (g.kind === 'arrow') {
-    Object.assign(g.a, { x2: u, y2: v });
-  } else if (g.kind === 'pen') {
-    g.a.points.push([u, v]);
-  }
-  const next = annNode(g.a, W, H, S.zoom);
-  g.preview.replaceWith(next);
-  g.preview = next;
-});
-
-function endGesture() {
-  if (!gesture) return;
-  const g = gesture;
-  gesture = null;
-  if (g.kind === 'move' || g.kind === 'resize') {
-    if (g.kind === 'resize' && BOX_TYPES.has(g.a.type)) normBox(g.a);
-    if (g.moved) {
-      hist.undo.push(g.before);
-      hist.redo = [];
-      syncUi();
-      scheduleSave();
-    }
-    drawOverlay();
-    return;
-  }
-  const a = g.a;
-  let ok = false;
-  if (g.kind === 'box') ok = a.w > 0.004 && a.h > 0.004;
-  else if (g.kind === 'arrow') ok = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) > 0.01;
-  else if (g.kind === 'pen') ok = a.points.length > 2;
-  if (ok) {
-    commit();
-    a.id = `a${uid++}`;
-    curItem().anns.push(a);
-    if (g.kind !== 'pen') S.selAnn = a.id;
-    scheduleSave();
-  }
+function selectAnn(id) {
+  S.selAnn = id;
   drawOverlay();
 }
-overlay.addEventListener('pointerup', endGesture);
-overlay.addEventListener('pointercancel', () => { gesture = null; drawOverlay(); });
-
-
+function addAnn(a) {
+  commit();
+  a = { ...a, id: `a${uid++}` };
+  curItem().anns.push(a);
+  if (a.type !== 'ink') S.selAnn = a.id; // ペンは続けて書けるように、選ばない
+  drawOverlay();
+  scheduleSave();
+}
+function changeAnn(a, first) {
+  if (first) commit();
+  Object.assign(findAnn(a.id), a);
+  drawOverlay();
+  scheduleSave();
+}
 async function deleteSelectedAnn() {
   if (!S.selAnn || !S.pages.length) return;
   commit();
@@ -865,73 +641,34 @@ async function deleteSelectedAnn() {
   scheduleSave();
 }
 
-// 文字・付箋メモは、クリックした場所でそのまま入力する
-const editor = $('textEditor');
-let editing = null;
-function openEditor(target) {
-  const isNew = !target.id;
-  const a = isNew
-    ? { type: target.type, x: target.x, y: target.y, text: '', color: S.color, size: target.type === 'text' ? S.size : 12 }
-    : target;
-  editing = { ann: a, isNew };
-  editor.value = a.text;
-  editor.className = `text-editor ${a.type}`;
-  editor.hidden = false;
-  placeEditor();
+// 文字・付箋メモの入力。入力中の文字は ui.ts の typing に置いて、TextEditor が表示する
+function openEditor(a, retext = false) {
+  S.selAnn = a.id || null;
+  setUi({ typing: { id: a.id, type: a.type, x: a.x, y: a.y, text: a.text, color: a.color, size: a.size || 12, font: a.font, retext } });
   drawOverlay();
-  editor.focus();
-  editor.select();
 }
-// 拡大縮小しても入力欄が文字の位置からずれないように、描き直しのたびに合わせる
-function placeEditor() {
-  const a = editing.ann;
-  const z = S.zoom;
-  const size = (a.size || 12) * z;
-  editor.style.fontSize = `${size}px`;
-  editor.style.lineHeight = String(LINE_H);
-  editor.style.fontFamily = fontOf(a);
-  editor.style.color = a.type === 'note' ? '#111' : a.color;
-  editor.style.left = `${a.x * view.W + (a.type === 'note' ? 14 * z : 0)}px`;
-  editor.style.top = `${a.y * view.H - (a.type === 'note' ? size * LINE_H * 0.5 : 0)}px`;
-  autosize();
-}
-function autosize() {
-  editor.style.height = 'auto';
-  editor.style.width = 'auto';
-  editor.style.height = `${editor.scrollHeight}px`;
-  editor.style.width = `${Math.max(80, editor.scrollWidth + 8)}px`;
-}
-function closeEditor(save) {
-  if (!editing) return;
-  const { ann, isNew, committed } = editing;
-  editing = null;
-  editor.hidden = true;
-  const text = editor.value.replace(/\s+$/, '');
-  if (save && text !== ann.text) {
-    const item = curItem();
-    if (!committed) commit();
-    if (!text) item.anns = item.anns.filter((x) => x !== ann);
+const typeNew = (type, [x, y]) => openEditor({ id: '', type, x, y, text: '', color: S.color, size: type === 'text' ? S.size : 12 });
+function closeEditor() {
+  const { typing } = getUi();
+  if (!typing) return;
+  setUi({ typing: null });
+  const item = curItem();
+  const old = findAnn(typing.id);
+  const text = typing.text.replace(/\s+$/, '');
+  if (text !== (old?.text ?? '')) {
+    // もとの文字の書き換えは、白で隠したときから1回で戻せるように、あらためて覚えない
+    if (!typing.retext) commit();
+    if (!text) item.anns = item.anns.filter((x) => x !== old);
+    else if (old) old.text = text;
     else {
-      ann.text = text;
-      if (isNew) {
-        ann.id = `a${uid++}`;
-        item.anns.push(ann);
-        S.selAnn = ann.id;
-      }
+      const { type, x, y, color, size } = typing;
+      S.selAnn = `a${uid++}`;
+      item.anns.push({ id: S.selAnn, type, x, y, text, color, size });
     }
     scheduleSave();
   }
   drawOverlay();
 }
-editor.addEventListener('input', autosize);
-editor.addEventListener('keydown', (e) => {
-  e.stopPropagation();
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); closeEditor(true); }
-  // Esc でも入力した内容は残す（空なら何も追加しない）
-  if (e.key === 'Escape') { e.preventDefault(); closeEditor(true); }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); closeEditor(true); exportPdf(); }
-});
-editor.addEventListener('blur', () => closeEditor(true));
 
 /* ---------- PDFにもともとある文字を書き換える ---------- */
 // クリックした行を白で隠し、同じ位置・大きさの文字を置いて、その場で書き換えられるようにする
@@ -993,16 +730,11 @@ async function pageLines(pdfPage, vp) {
   return lines;
 }
 
-function lineAt(lines, u, v) {
-  const pad = 0.004;
-  return lines.find((l) => u >= l.u - pad && u <= l.u + l.w + pad && v >= l.v - pad && v <= l.v + l.h + pad);
-}
-
-async function retextAt(u, v) {
+async function retext(at) {
   const item = curItem();
   if (item.flowOf) return say('編集モードのページは「編集」ツール（B）で、段落をそのまま直せます');
   const lines = await textLines(item);
-  const line = lineAt(lines, u, v);
+  const line = lineAt(lines, at);
   if (!line) {
     say(lines.length ? '書き換えたい文字の行をクリックしてください' : 'このページには書き換えられる横書きの文字が見つかりません（画像の文字や、横向きに表示している文字は直せません）');
     return;
@@ -1017,29 +749,9 @@ async function retextAt(u, v) {
     x: line.u, y: centerV - (0.5 * LINE_H * line.size) / line.H,
   };
   item.anns.push(text);
-  S.selAnn = text.id;
   scheduleSave();
-  openEditor(text);
-  if (editing) {
-    editing.committed = true;
-    editor.setSelectionRange(editor.value.length, editor.value.length);
-  }
+  openEditor(text, true);
 }
-
-// 文字を直すツールのときは、カーソルの下の行を枠で示す
-overlay.addEventListener('pointermove', async (evt) => {
-  if (S.tool !== 'retext' || gesture || editing || !S.pages.length) return;
-  const item = curItem();
-  const lines = lineCache.get(`${item.key}:${item.rot}`) || (await textLines(item));
-  const { u, v } = svgPoint(evt);
-  const l = lineAt(lines, u, v);
-  overlay.querySelector('.retext-hover')?.remove();
-  if (!l) return;
-  overlay.append(el('rect', {
-    class: 'retext-hover', x: l.u * view.W - 2, y: l.v * view.H - 2, width: l.w * view.W + 4, height: l.h * view.H + 4, rx: 3,
-  }));
-});
-overlay.addEventListener('pointerleave', () => overlay.querySelector('.retext-hover')?.remove());
 
 /* ---------- 編集モード（段落・画像ごとに直す・並べ替える） ---------- */
 // ページを「ブロック」（段落の文字、または画像）の並びに置き換える。
@@ -2037,7 +1749,7 @@ async function analyzePage(item) {
 
 // indices のページを編集モードにする。同じ大きさで続くページは1つの流れにまとめる
 async function convertToFlow(indices) {
-  closeEditor(true);
+  closeEditor();
   indices = indices.filter((i) => !S.pages[i].flowOf).sort((a, b) => a - b);
   if (!indices.length) return;
   setSaved('ブロックに分けています…');
@@ -3085,7 +2797,6 @@ async function renderStack(item) {
   stack = { fid: f.id, tops: items.map((_, i) => i * (ph + STACK_GAP)), ph };
   wrap.hidden = false;
   canvas.style.display = 'none';
-  overlay.style.display = 'none';
   view.W = f.W * z;
   view.H = ph;
   return true;
@@ -3096,7 +2807,6 @@ function leaveStack() {
   stackGen++;
   $('flowStack').hidden = true;
   canvas.style.display = '';
-  overlay.style.display = '';
 }
 // スクロールに合わせて、いま見ているページの番号を変える
 function syncCurFromScroll() {
@@ -3899,7 +3609,7 @@ async function drawFlowPdf(out, page, item, embedImage) {
 
 /* ---------- ツールと設定 ---------- */
 function setTool(name) {
-  closeEditor(true);
+  closeEditor();
   if (name !== 'block') {
     if (flowEd) closeFlowEditor(true);
     S.selBlock = null;
@@ -4056,7 +3766,7 @@ async function buildPdf(indices) {
       const hex = a.color || '#000000';
       const c = rgb(...Object.values(hexRgb(hex)));
       const w = a.width || 3;
-      if (BOX_TYPES.has(a.type)) {
+      if (isBox(a)) {
         const [x1, y1] = map(a.x, a.y);
         const [x2, y2] = map(a.x + a.w, a.y + a.h);
         const r = { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
@@ -4129,7 +3839,7 @@ async function writeTo(h, bytes) {
 }
 async function exportPdf(opts = {}) {
   if (!S.pages.length) return say('先にPDFを開いてください');
-  closeEditor(true);
+  closeEditor();
   if (flowEd) await closeFlowEditor(true);
   try {
     // 保存先を先に決める（ファイル選びの画面はボタンを押した直後でないと出せないため）
@@ -4188,7 +3898,7 @@ async function extractPdf() {
 /* ----- 印刷・置換・文字数・ページ番号 ----- */
 async function printPdf() {
   if (!S.pages.length) return say('先にPDFを開いてください');
-  closeEditor(true);
+  closeEditor();
   if (flowEd) await closeFlowEditor(true);
   say('印刷の準備をしています…');
   try {
@@ -4220,22 +3930,11 @@ async function printPdf() {
 
 const pageNoText = (i, n = S.pages.length) => `${i + 1} / ${n}`;
 function drawPageNos() {
-  const box = $('pageNos');
-  box.replaceChildren();
-  if (!S.pageNo || !S.pages.length) return;
-  const put = (i, top) => {
-    const n = document.createElement('span');
-    n.textContent = pageNoText(i);
-    n.style.top = `${top}px`;
-    n.style.fontSize = `${10 * S.zoom}px`;
-    box.append(n);
-  };
-  if (stack) {
-    stack.tops.forEach((t, part) => {
-      const i = S.pages.findIndex((p) => p.flowOf === stack.fid && p.part === part);
-      if (i >= 0) put(i, t + stack.ph - 22 * S.zoom);
-    });
-  } else put(S.cur, view.H - 22 * S.zoom);
+  const at = (i, top) => ({ text: pageNoText(i), top });
+  const shown = !S.pageNo || !S.pages.length ? []
+    : stack ? stack.tops.map((t, part) => at(S.pages.findIndex((p) => p.flowOf === stack.fid && p.part === part), t + stack.ph - 22 * S.zoom))
+      : [at(S.cur, view.H - 22 * S.zoom)];
+  setUi({ pageNos: shown });
 }
 function togglePageNo() {
   S.pageNo = !S.pageNo;
@@ -4364,14 +4063,14 @@ async function normalizeImage(file) {
 // 画像を今のページの見えている真ん中あたりに置く。widthPt は書き出し時の幅（pt）
 function insertImage(src, pxW, pxH, widthPt) {
   if (!S.pages.length) return say('先にPDFを開いてください');
-  closeEditor(true);
+  closeEditor();
   if (S.tool === 'block' && flowOf(curItem())) return insertFloat(src, pxW, pxH, widthPt);
   const pageWpt = view.W / S.zoom, pageHpt = view.H / S.zoom;
   let wPt = Math.min(widthPt, pageWpt * 0.8);
   let hPt = (wPt * pxH) / pxW;
   if (hPt > pageHpt * 0.8) { hPt = pageHpt * 0.8; wPt = (hPt * pxW) / pxH; }
   const area = document.querySelector('.canvas-area');
-  const r = overlay.getBoundingClientRect();
+  const r = canvas.getBoundingClientRect();
   const ar = area.getBoundingClientRect();
   const cu = Math.max(0.1, Math.min(0.9, ((ar.left + ar.width / 2) - r.left) / r.width));
   const cv = Math.max(0.1, Math.min(0.9, ((ar.top + ar.height / 2) - r.top) / r.height));
@@ -4457,8 +4156,8 @@ function pasteAnn() {
     a.w *= k; a.h *= k;
   }
   clip.n = (clip.n % 6) + 1;
-  moveAnn(a, (12 * clip.n) / W, (12 * clip.n) / H);
-  if (BOX_TYPES.has(a.type)) {
+  Object.assign(a, moveAnn(a, (12 * clip.n) / W, (12 * clip.n) / H));
+  if (isBox(a)) {
     a.x = Math.max(0, Math.min(1 - a.w, a.x));
     a.y = Math.max(0, Math.min(1 - a.h, a.y));
   }
@@ -4506,6 +4205,14 @@ Object.assign(commands, {
   redo,
   setTool,
   setProp: applyProp,
+  selectAnn,
+  addAnn,
+  changeAnn,
+  typeNew,
+  typeIn: (id) => openEditor(findAnn(id)),
+  endTyping: closeEditor,
+  textLines: () => textLines(curItem()),
+  retext,
   deleteSelected: () => (S.tool === 'block' && S.selBlock ? deleteBlock(S.selBlock) : deleteSelectedAnn()),
   startEdit: needDoc(() => setTool('block')),
   finishEdit: finishEditing,
@@ -4538,7 +4245,7 @@ Object.assign(commands, {
 const hasWork = () => hist.undo.length > 0 || Object.keys(S.flows).length > 0 || S.pages.some((p) => p.anns.length);
 async function goHome() {
   if (!S.pages.length) return;
-  closeEditor(true);
+  closeEditor();
   if (flowEd) await closeFlowEditor(true);
   if (!hasWork()) { await leaveToTop(); return; }
   setUi({ leave: true });
@@ -4634,7 +4341,7 @@ window.addEventListener('keydown', (e) => {
     const du = (k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0) / view.W;
     const dv = (k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0) / view.H;
     if (!keyNudge) { commit(); keyNudge = true; }
-    moveAnn(findAnn(S.selAnn), du, dv);
+    Object.assign(findAnn(S.selAnn), moveAnn(findAnn(S.selAnn), du, dv));
     drawOverlay();
     scheduleSave();
     return;

@@ -1,5 +1,6 @@
 import type { Mode, Paragraph } from '../prompt';
 import type { Reply } from './ai';
+import type { Ann, Point, TextAnn, TextLine } from './annotations';
 import type { Tool } from './tools';
 
 // React の部品から editor.mjs を動かす窓口。中身は、editor.mjs が読み込まれたときに入る
@@ -42,6 +43,14 @@ type Editor = {
   setTool(tool: Tool): void;
   setProp(prop: 'color', value: string): void;
   setProp(prop: 'width' | 'size', value: number): void;
+  selectAnn(id: string | null): void;
+  addAnn(a: Ann): void;
+  changeAnn(a: Ann, first: boolean): void; // 動かしている途中。first は動かし始めたとき（ここまで元に戻せる）
+  typeNew(type: TextAnn['type'], at: Point): void; // その場所に文字を入れる
+  typeIn(id: string): void; // 書き込みの文字を直す
+  endTyping(): void;
+  textLines(): Promise<TextLine[]>; // いま見ているページにもともとある文字
+  retext(at: Point): void; // もともとある文字を書き換える
   deleteSelected(): void;
   startEdit(): void;
   finishEdit(): void; // 「終わる」。直した所があれば、保存するか確かめる

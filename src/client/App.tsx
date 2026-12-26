@@ -28,7 +28,8 @@ function Frame({ children }: { children: ReactNode }) {
 }
 
 // 画面の骨組み。
-// ページを描く所（PageCanvas）は、まだ editor.mjs が id で探して中身を描いているので、状態を持たせて描き直さないこと
+// ページの絵と編集モード（PageCanvas の中）は、まだ editor.mjs が id で探して中身を描いているので、
+// PageCanvas に状態を持たせて描き直さないこと
 export function App() {
   useEffect(() => {
     void import('./editor.mjs');

@@ -660,8 +660,8 @@ kbd {
 @media (hover: none) {
   .fblock:hover .fgrip { display: none; }
   .fblock.sel .fgrip { display: grid; }
-  .fblock:hover { box-shadow: none; }
-  .fblock.sel { box-shadow: 0 0 0 2px var(--accent); }
+  .fblock:hover, .fblock.band:hover { box-shadow: none; }
+  .fblock.sel, .fblock.band.sel { box-shadow: 0 0 0 2px var(--accent); }
 }
 /* つまみは、ふつうはブロックの左横。細い画面では、選ぶと出るボタンの列に隠れるので、列の先頭に置く */
 .fblock .fbar .fgrip { display: none; position: static; width: 38px; height: 30px; }

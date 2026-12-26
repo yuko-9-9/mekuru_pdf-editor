@@ -18,10 +18,13 @@ npm run dev
 - `src/client/ui.ts`：部品と `editor.mjs` の両方から使う、画面の状態
 - `src/client/editorApi.ts`：部品から `editor.mjs` を動かす窓口（できる操作の一覧）
 - `src/client/tools.ts`：ツールバーの道具と、そのショートカット
-- `src/client/editor.mjs`：PDFの描画・書き込み・編集モード・保存。React にする前のコードで、まだ移していない部品は id で探して動きをつけている
+- `src/client/annotations.ts`：書き込みの形と、動かす・大きさを変える計算
+- `src/client/flow.ts`：編集モードで部品に渡すブロックの形
+- `src/client/lists.ts`：箇条書き・番号付きリストの、記号のつけ外し
+- `src/client/editor.mjs`：PDFの読み込みと描画・編集モードの組み立て・保存。React にする前のコードで、画面に出すものは `ui.ts` に渡す
 - `src/proofread.mjs`：AI添削の窓口（`/api/proofread`）。手元（`dev-api.mjs`）と Cloudflare Worker（`src/worker.mjs`）の両方から使う
 
-React には少しずつ移している。いま React で動くのは、最初の画面・上のバー・ツールバー・下の表示バー・左のページ一覧・検索結果・AI添削のパネル・ダイアログ・お知らせ。ページを描く所（書き込み、編集モード）は形だけ React にしてあり、動きは `editor.mjs` が受け持つ。
+React には少しずつ移してきた。画面の部品はどれも React で動き、`editor.mjs` に残っているのは、ページの絵（`#pdfCanvas`）を描く所と、画面を持たない処理。
 
 ## 機能
 

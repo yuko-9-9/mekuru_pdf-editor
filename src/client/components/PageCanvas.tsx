@@ -1,16 +1,24 @@
+import { useUi } from '../ui';
+import { AnnOverlay } from './AnnOverlay';
+import { FlowLayer } from './FlowLayer';
 import { MarkPop } from './MarkPop';
+import { PageNumbers } from './PageNumbers';
+import { PageStack } from './PageStack';
+import { ParagraphEditor } from './ParagraphEditor';
+import { TextEditor } from './TextEditor';
 
-// ページを描く所。絵・書き込み・編集モードの層を重ねる（変更点の吹き出しのほかは、中身を editor.mjs が描く）
+// ページを描く所。ページの絵に、書き込みと編集モードの層を重ねる（#pdfCanvas の大きさと中身は、editor.mjs が描く）
 export function PageCanvas() {
+  const { sheets } = useUi();
   return (
     <div id="pageWrap">
-      <canvas id="pdfCanvas"></canvas>
-      <div id="flowStack" hidden></div>
-      <svg id="annOverlay"></svg>
-      <textarea id="textEditor" className="text-editor" rows={1} spellCheck={false} hidden aria-label="文字を入力"></textarea>
-      <div id="flowLayer" hidden></div>
-      <textarea id="flowEditor" className="flow-editor" rows={1} spellCheck={false} hidden aria-label="段落を直す"></textarea>
-      <div id="pageNos" aria-hidden="true"></div>
+      <canvas id="pdfCanvas" style={{ display: sheets.length ? 'none' : undefined }}></canvas>
+      <PageStack />
+      <AnnOverlay />
+      <TextEditor />
+      <FlowLayer />
+      <ParagraphEditor />
+      <PageNumbers />
       <MarkPop />
     </div>
   );

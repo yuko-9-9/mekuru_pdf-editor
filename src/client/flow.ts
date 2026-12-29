@@ -2,7 +2,7 @@ import type { Ann } from './annotations';
 import type { Font } from './fonts';
 import type { ListKind } from './lists';
 
-// 編集モードの画面に出すもの。editor.mjs がブロックの並びから作って、components/ の部品が描く。
+// 編集モードの画面に出すもの。editor/flow/view.ts がブロックの並びから作って、components/ の部品が描く。
 // 場所と大きさは px で、縦につないだページの左上から測る
 export type Place = { left: number; top: number; width: number; height: number };
 
@@ -26,6 +26,11 @@ export type BlockView = Place & {
   // 帯の中の、直せる文字と、まだ文字のないマス。場所はブロックの左上から
   texts: (Place & { id: string; selected: boolean })[];
   cells: (Place & { row: number; col: number; selected: boolean })[];
+};
+
+// 文字の書式の、変えるところ
+export type TextStyle = {
+  level?: Level; bold?: boolean; underline?: boolean; font?: Font; list?: ListKind; align?: Align; lh?: number; indent?: number; size?: number; color?: string;
 };
 
 // 選んでいる文字の書式

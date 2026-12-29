@@ -11,13 +11,17 @@ import { FlowBlock } from './FlowBlock';
 
 // ページをブロックに分けているあいだと、分けられなかったとき
 function ConvertCard() {
-  const { convertError } = useUi();
+  const { convertError, view } = useUi();
+  // まだ分けていないページを開いたら、分け始める
+  useEffect(() => {
+    if (convertError === null) editor.convert?.();
+  }, [convertError, view.id]);
   return (
     <div className="flow-convert busy">
       {convertError === null ? <><span className="spinner" aria-hidden="true"></span><strong>編集モードの準備をしています…</strong></> : (
         <>
           <svg className="fc-icon"><use href="#i-blocks"/></svg><strong>ブロックに分けられませんでした</strong><p>{convertError}</p>
-          <div className="fc-actions"><button type="button" className="btn primary" onClick={() => editor.retryConvert?.()}>もう一度</button></div>
+          <div className="fc-actions"><button type="button" className="btn primary" onClick={() => setUi({ convertError: null })}>もう一度</button></div>
         </>
       )}
     </div>

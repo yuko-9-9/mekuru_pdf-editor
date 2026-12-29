@@ -7,7 +7,7 @@ import { PageStack } from './PageStack';
 import { ParagraphEditor } from './ParagraphEditor';
 import { TextEditor } from './TextEditor';
 
-// ページを描く所。ページの絵に、書き込みと編集モードの層を重ねる（#pdfCanvas の大きさと中身は、editor.mjs が描く）
+// ページを描く所。ページの絵に、書き込みと編集モードの層を重ねる（#pdfCanvas の大きさと中身は、editor/screen.ts が描く）
 export function PageCanvas() {
   const { sheets } = useUi();
   return (

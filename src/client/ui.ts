@@ -19,7 +19,7 @@ export type Version = { name: string; summary?: string; time: number; color: str
 // 入力中の文字。retext は、もともとある文字の書き換え
 export type Typing = TextAnn & { size: number; retext: boolean };
 
-// 画面の状態。React の部品と editor.mjs の両方から読み書きできるように、React の外に置く
+// 画面の状態。React の部品と editor/ の両方から読み書きできるように、React の外に置く
 export type Ui = {
   // 開いているダイアログ
   guide: boolean; // 使い方ガイド
@@ -39,7 +39,7 @@ export type Ui = {
   showNotice: boolean;
   searchText: string; // 検索欄の文字
 
-  // ここから下は、editor.mjs が変わるたびに書き込む
+  // ここから下は、editor/ が変わるたびに書き込む
   doc: string; // 開いているPDFの名前とページ数
   saved: string; // 自動保存や書き出しの様子
   file: string | null; // 「保存」で上書きするファイルの名前
@@ -99,7 +99,7 @@ function reuse(old: unknown, next: unknown): unknown {
 
 export const getUi = () => ui;
 export function setUi(next: Partial<Ui>) {
-  // editor.mjs は描き直すたびに呼ぶので、変わっていなければ何もしない
+  // editor/ は描き直すたびに呼ぶので、変わっていなければ何もしない
   const merged = reuse(ui, { ...ui, ...next }) as Ui;
   if (merged === ui) return;
   ui = merged;
@@ -112,7 +112,7 @@ function subscribe(fn: () => void) {
 export const useUi = () => useSyncExternalStore(subscribe, getUi);
 
 // 保存先のファイルを選べるブラウザーか（選べなければ、ダウンロードで渡す）
-export const canPick = typeof (window as { showSaveFilePicker?: unknown }).showSaveFilePicker === 'function' && window.isSecureContext;
+export const canPick = !!window.showSaveFilePicker && window.isSecureContext;
 
 const GUIDE_SEEN = 'mekuru.guideSeen';
 export const guideSeen = () => !!localStorage.getItem(GUIDE_SEEN);

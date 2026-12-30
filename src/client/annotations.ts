@@ -18,7 +18,7 @@ export const isText = (a: Ann): a is TextAnn => a.type === 'text' || a.type === 
 
 // PDFにもともとある文字の1行
 export type TextLine = { u: number; v: number; w: number; h: number; str: string };
-export function lineAt(lines: TextLine[], [u, v]: Point) {
+export function lineAt<L extends TextLine>(lines: L[], [u, v]: Point) {
   const space = 0.004;
   return lines.find((l) => u >= l.u - space && u <= l.u + l.w + space && v >= l.v - space && v <= l.v + l.h + space);
 }

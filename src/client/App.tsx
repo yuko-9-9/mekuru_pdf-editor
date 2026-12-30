@@ -27,10 +27,10 @@ function Frame({ children }: { children: ReactNode }) {
   return <div className={`app ${!pages.length ? 'empty' : tool === 'block' ? 'flow-on' : ''} ${ai ? 'ai-open' : ''}`}>{children}</div>;
 }
 
-// 画面の骨組み。PDFの読み込みやページの絵は、画面が出てから editor.mjs が受け持つ
+// 画面の骨組み。PDFの読み込みやページの絵は、画面が出てから editor/ が受け持つ
 export function App() {
   useEffect(() => {
-    void import('./editor.mjs');
+    void import('./editor');
   }, []);
 
   return (

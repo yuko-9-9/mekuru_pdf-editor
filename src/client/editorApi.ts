@@ -1,15 +1,13 @@
 import type { Mode, Paragraph } from '../prompt';
 import type { Reply } from './ai';
 import type { Ann, Point, TextAnn, TextLine } from './annotations';
-import type { Align, DropAt, Level } from './flow';
-import type { Font } from './fonts';
-import type { ListKind } from './lists';
+import type { DropAt, TextStyle } from './flow';
 import type { Tool } from './tools';
 
 export type TableOp = 'rowAbove' | 'rowBelow' | 'delRow' | 'colLeft' | 'colRight' | 'delCol';
 
-// React の部品から editor.mjs を動かす窓口。中身は、editor.mjs が読み込まれたときに入る
-type Editor = {
+// React の部品から editor/ を動かす窓口。中身は、editor/index.ts が読み込まれたときに入る
+export type Editor = {
   // 開く・保存
   home(): void;
   leave(): void; // 保存せずに閉じて、最初の画面へ
@@ -26,7 +24,7 @@ type Editor = {
   // ページの一覧（index は0から）
   goPage(index: number): void;
   goPageId(id: string): void;
-  thumb(id: string): Promise<HTMLCanvasElement>; // ページの小さい絵を描く
+  thumb(id: string): Promise<HTMLCanvasElement | null>; // ページの小さい絵を描く
   movePage(from: number, to: number): void;
   rotatePage(index: number): void;
   duplicatePage(index: number): void;
@@ -62,7 +60,7 @@ type Editor = {
   endEdit(message: string): void;
   revertEdit(): void;
   // 編集モードのブロック。id はブロック、part は何ページ目か（0から）、text はブロックの中の文字
-  retryConvert(): void;
+  convert(): void; // まだのページを、全部ブロックに分ける
   lookAt(part: number): void; // いま見ているページを変える
   followScroll(): void; // いま見ているページを、スクロールした場所に合わせる
   selectBlock(id: string, text?: string, only?: boolean): void; // まとめて選んでいる中の1つなら、only でなければ選び方は変えない
@@ -74,7 +72,7 @@ type Editor = {
   typeInCell(id: string, row: number, col: number): void;
   changeText(text: string): void;
   endText(): void;
-  setTextStyle(style: { level?: Level; bold?: boolean; underline?: boolean; font?: Font; list?: ListKind; align?: Align; lh?: number; indent?: number }): void;
+  setTextStyle(style: TextStyle): void;
   addBlockAfter(id: string | null): void;
   // ここから下は、まとめて選んでいるブロックなら、まとめて動かす
   moveBlockBy(id: string, by: 1 | -1): void;

@@ -15,16 +15,19 @@ npm run dev
 画面は React ＋ TypeScript で、Vite で組み立てる。
 
 - `src/client/components/`：画面の部品（上のバー、ツールバー、ダイアログなど）
-- `src/client/ui.ts`：部品と `editor.mjs` の両方から使う、画面の状態
-- `src/client/editorApi.ts`：部品から `editor.mjs` を動かす窓口（できる操作の一覧）
+- `src/client/ui.ts`：部品と `editor/` の両方から使う、画面の状態
+- `src/client/editorApi.ts`：部品から `editor/` を動かす窓口（できる操作の一覧）
 - `src/client/tools.ts`：ツールバーの道具と、そのショートカット
 - `src/client/annotations.ts`：書き込みの形と、動かす・大きさを変える計算
 - `src/client/flow.ts`：編集モードで部品に渡すブロックの形
 - `src/client/lists.ts`：箇条書き・番号付きリストの、記号のつけ外し
-- `src/client/editor.mjs`：PDFの読み込みと描画・編集モードの組み立て・保存。React にする前のコードで、画面に出すものは `ui.ts` に渡す
+- `src/client/editor/`：画面を持たない処理。PDFの読み込みと描画、書き込み、元に戻す、保存など。画面に出すものは `ui.ts` に渡す
+  - `index.ts`：`editorApi.ts` の操作と、それぞれの処理をつなぐ所。ここから読み始めると分かりやすい
+  - `state.ts` と `model.ts`：いま開いているものと、その形（ページ・ブロック・書き込み・版）
+  - `flow/`：編集モードの処理。ページをブロックに分ける（`convert.ts`）、ページに流し込む（`layout.ts`）、並べ替え（`move.ts`）、表（`table.ts`）など
 - `src/proofread.mjs`：AI添削の窓口（`/api/proofread`）。手元（`dev-api.mjs`）と Cloudflare Worker（`src/worker.mjs`）の両方から使う
 
-React には少しずつ移してきた。画面の部品はどれも React で動き、`editor.mjs` に残っているのは、ページの絵（`#pdfCanvas`）を描く所と、画面を持たない処理。
+画面を直すときは `components/`、動きを直すときは `editor/` を見る。`editor/` が画面に直接描くのは、ページの絵（`#pdfCanvas`）だけ。
 
 ## 機能
 

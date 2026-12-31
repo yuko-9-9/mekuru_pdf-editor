@@ -1,5 +1,5 @@
 import type { Tool } from '../tools';
-import { say, setUi } from '../ui';
+import { say, setUi, UNDO } from '../ui';
 import { endTyping } from './anns';
 import { countEdited, hasChanges, startEditing } from './flow/changed';
 import { closeMarkPop } from './flow/marks';
@@ -82,5 +82,5 @@ export async function revertEdit() {
   closeMarkPop();
   await renderAll();
   scheduleSave();
-  say('編集モードをやめて、元のページに戻しました（⌘Z / Ctrl+Z で編集モードに戻せます）');
+  say(`編集モードをやめて、元のページに戻しました（${UNDO}編集モードに戻せます）`);
 }

@@ -1,5 +1,5 @@
 import { rotateAnn } from '../annotations';
-import { say } from '../ui';
+import { say, touch, UNDO } from '../ui';
 import { endTyping } from './anns';
 import { syncUi } from './bars';
 import { flowLayout } from './flow/layout';
@@ -69,7 +69,7 @@ export async function rotatePage(i: number) {
 
 export async function duplicatePage(i: number) {
   const item = S.pages[i];
-  if (item.flowOf) return say('編集モードのページは複製できません（ブロックの複製は ⌘D / Ctrl+D）');
+  if (item.flowOf) return say(`編集モードのページは複製できません（ブロックの複製は${touch ? '、選ぶと出るボタンから' : ' ⌘D / Ctrl+D'}）`);
   commit();
   S.pages.splice(i + 1, 0, { ...item, key: newId(`${item.key}-c`), anns: structuredClone(item.anns).map((a) => ({ ...a, id: newId('a') })) });
   S.cur = i + 1;
@@ -113,7 +113,7 @@ export async function deletePage(i: number) {
   } else removePages((p) => p === item);
   await renderAll();
   scheduleSave();
-  say(`${i + 1}${f ? 'ページ目のブロック' : 'ページ'}を削除（⌘Z / Ctrl+Z で元に戻せます）`);
+  say(`${i + 1}${f ? 'ページ目のブロック' : 'ページ'}を削除（${UNDO}元に戻せます）`);
 }
 
 // 左の一覧のチェック

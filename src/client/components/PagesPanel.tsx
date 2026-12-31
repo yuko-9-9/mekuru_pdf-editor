@@ -1,22 +1,29 @@
-import { useState, type DragEvent } from 'react';
+import { useCallback, useRef, useState, type DragEvent } from 'react';
 import { editor } from '../editorApi';
-import { useUi } from '../ui';
+import { touch, useUi } from '../ui';
+import { useFingerSort } from '../useFingerSort';
+import { PageSheet } from './PageSheet';
 import { Thumb } from './Thumb';
 
-// カーソルの下にあるページの番号と、その前と後ろのどちらに入れるか
+// カーソルの下にあるページの番号と、その前と後ろのどちらに入れるか。狭い画面では、一覧は横に並ぶ
 function spot(e: DragEvent) {
   const li = (e.target as Element).closest('li');
   if (!li) return null;
-  const box = li.getBoundingClientRect();
-  return { over: Number(li.dataset.i), after: e.clientY > box.top + box.height / 2 };
+  const box = li.getBoundingClientRect(), row = getComputedStyle(li.parentElement!).gridAutoFlow === 'column';
+  return { over: Number(li.dataset.i), after: row ? e.clientX > box.left + box.width / 2 : e.clientY > box.top + box.height / 2 };
 }
 
-// 左のページ一覧
+// 左のページ一覧（狭い画面では上に出す）
 export function PagesPanel() {
   const { pages, page, dropPage } = useUi();
   const checked = pages.filter((p) => p.checked).length;
   // ドラッグで並べ替えているページ（from）と、いま入る場所
   const [drag, setDrag] = useState<{ from: number; over?: number; after?: boolean } | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const sort = useFingerSort(list);
+  const [sheet, setSheet] = useState(false); // いまのページの操作を下に出しているか（指で使う画面と、狭い画面）
+  const toggleSheet = useCallback(() => setSheet((shown) => !shown), []);
+  const closeSheet = useCallback(() => setSheet(false), []);
 
   function onDragStart(e: DragEvent) {
     const from = spot(e)!.over;
@@ -44,19 +51,20 @@ export function PagesPanel() {
     <aside className="pages" aria-label="ページ一覧">
       <div className="pages-head">
         <span>ページ</span>
-        <span className="pages-hint">ドラッグで並べ替え</span>
+        <span className="pages-hint">{touch ? '長く押して並べ替え' : 'ドラッグで並べ替え'}</span>
       </div>
       <ol
-        id="thumbList" onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop}
-        onDragLeave={() => drag && setDrag({ from: drag.from })} onDragEnd={() => setDrag(null)}
+        ref={list} id="thumbList" className={sort.held === undefined ? undefined : 'sorting'} {...sort.on}
+        onDragStart={onDragStart} onDragOver={onDragOver} onDrop={onDrop} onDragLeave={() => drag && setDrag({ from: drag.from })} onDragEnd={() => setDrag(null)}
       >
         {pages.map((p, i) => {
           const marks = [
             i === drag?.from && 'dragging',
+            i === sort.held && 'held',
             i === drag?.over && (drag.after ? 'drop-after' : 'drop-before'),
             p.id === dropPage && 'drop-to',
           ];
-          return <Thumb key={p.id} {...p} index={i} current={i === page - 1} marks={marks.filter(Boolean).join(' ')} />;
+          return <Thumb key={p.id} {...p} index={i} current={i === page - 1} marks={marks.filter(Boolean).join(' ')} shift={sort.shift(i)} onMore={toggleSheet} />;
         })}
       </ol>
       <div className="sel-bar" id="selBar" hidden={!checked}>
@@ -64,6 +72,7 @@ export function PagesPanel() {
         <button id="selExtractBtn" type="button" className="btn small primary" onClick={() => editor.extract?.()}><svg><use href="#i-extract"/></svg><span>抽出</span></button>
         <button id="selClearBtn" type="button" className="link-btn" onClick={() => editor.clearChecked?.()}>解除</button>
       </div>
+      {sheet && <PageSheet onClose={closeSheet} />}
     </aside>
   );
 }

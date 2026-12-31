@@ -436,8 +436,6 @@ kbd {
   #thumbList { grid-auto-flow: column; grid-auto-columns: 92px; overflow-x: auto; overflow-y: hidden; padding: 8px 10px; }
   .thumb-img { height: 84px; }
   .thumb-img canvas { max-height: 84px; }
-  .thumb-row .icon-btn { display: none; }
-  #thumbList li.cur .icon-btn { display: none; }
   .canvas-area { padding: 14px 10px 84px; }
   .viewbar { max-width: calc(100vw - 16px); bottom: 12px; }
   .viewbar #rotateBtn, .viewbar #fitBtn, .viewbar .sep:last-of-type { display: none; }
@@ -449,10 +447,6 @@ kbd {
   .empty-state h1 { font-size: 27px; }
   .empty-lead { font-size: 13px; }
   .feature-list { grid-template-columns: 1fr; gap: 14px; }
-}
-@media (hover: none) {
-  .thumb-row .icon-btn { opacity: .55; }
-  .thumb-row .icon-btn.small { width: 30px; height: 30px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
@@ -916,4 +910,45 @@ kbd { background: var(--paper); border: 1.5px solid var(--rule); border-bottom-w
 @media (hover: none) {
   .thumb-row input { width: 22px; height: 22px; }
   .swatch { width: 30px; height: 30px; }
+}
+
+/* 指で一覧のページを長く押すと、つかんで並べ替えられる。ほかのページは、よけて場所をあける */
+#thumbList li { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#thumbList.sorting li { transform: translateY(var(--shift)); transition: transform .15s; }
+#thumbList.sorting li.held { transform: translateY(var(--shift)) scale(1.05); transition: none; z-index: 2; }
+@media (max-width: 760px) {
+  #thumbList.sorting li { transform: translateX(var(--shift)); }
+  #thumbList.sorting li.held { transform: translateX(var(--shift)) scale(1.05); }
+  /* マウスで並べ替えるときの、入る場所の線 */
+  #thumbList li.drop-before::before, #thumbList li.drop-after::after { inset: 6px auto; width: 3px; height: auto; }
+  #thumbList li.drop-before::before { left: -5px; }
+  #thumbList li.drop-after::after { right: -5px; }
+}
+
+/* 指で使う画面と狭い画面では、ページの操作は「⋯」から下に出す */
+.thumb-row .more, .page-sheet { display: none; }
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
+  .thumb-row .icon-btn { display: none; }
+  #thumbList li.cur .more {
+    display: inline-grid; position: relative; width: 30px; height: 26px; margin: -2px 0;
+    background: var(--paper); color: var(--ink); box-shadow: 0 0 0 1.5px var(--rule);
+  }
+  #thumbList li.cur .more::before { content: ""; position: absolute; inset: -9px -10px; } /* 見た目より広く押せるように */
+  .page-sheet {
+    position: fixed; left: 8px; bottom: 8px; z-index: 70; display: block; width: min(calc(100vw - 16px), 400px); padding: 8px 8px 10px;
+    background: var(--paper); border: 1.5px solid var(--rule); border-radius: 8px; box-shadow: 3px 3px 0 var(--rule);
+  }
+  .page-sheet-head { display: flex; align-items: center; gap: 8px; padding: 0 0 6px 8px; }
+  .page-sheet-head small { margin-right: auto; color: var(--muted); font-size: 12px; }
+  .page-sheet-head .icon-btn { width: 36px; height: 30px; }
+  .page-acts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .page-acts button {
+    display: grid; justify-items: center; align-content: center; gap: 4px; height: 60px;
+    border: 0; border-radius: 6px; background: var(--accent-soft); font-size: 12px; font-weight: 600;
+  }
+  .page-acts button:active { background: var(--press); }
+  .page-acts .danger { background: #fbecea; color: var(--danger); }
+  .page-sheet p { margin: 8px 0 0; text-align: center; color: var(--muted); font-size: 11px; }
+  body:has(.page-sheet) :is(.viewbar, .hint) { display: none; }
+  body:has(.page-sheet) #notice { bottom: 164px; }
 }

@@ -114,6 +114,10 @@ export const useUi = () => useSyncExternalStore(subscribe, getUi);
 // 保存先のファイルを選べるブラウザーか（選べなければ、ダウンロードで渡す）
 export const canPick = !!window.showSaveFilePicker && window.isSecureContext;
 
+// 指で使う画面か（スマホ・タブレット。ショートカットの代わりに、画面のボタンを案内する）
+export const touch = window.matchMedia('(hover: none), (pointer: coarse)').matches;
+export const UNDO = touch ? '上の戻る矢印で' : '⌘Z / Ctrl+Z で';
+
 const GUIDE_SEEN = 'mekuru.guideSeen';
 export const guideSeen = () => !!localStorage.getItem(GUIDE_SEEN);
 // 番号を渡さなければ、前に見ていたステップから開く

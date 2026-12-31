@@ -1,5 +1,5 @@
 import type { TableOp } from '../../editorApi';
-import { say } from '../../ui';
+import { say, UNDO } from '../../ui';
 import { commit, histState } from '../history';
 import type { BandBlock, BandText, Flow } from '../model';
 import { refreshFlow } from '../screen';
@@ -58,7 +58,7 @@ export async function tableOp(op: TableOp, id: string, ri: number, ci: number) {
     rowAbove: '上に行を足しました', rowBelow: '下に行を足しました', delRow: '行を削除しました',
     colLeft: '左に列を足しました', colRight: '右に列を足しました', delCol: '列を削除しました',
   };
-  say(`${done[op]}（⌘Z で元に戻せます）`);
+  say(`${done[op]}（${UNDO}元に戻せます）`);
 }
 
 type Pics = { bg: HTMLImageElement; src: HTMLImageElement };

@@ -1,5 +1,5 @@
 import { isText } from '../annotations';
-import { getUi, say, setUi, type Ui } from '../ui';
+import { getUi, say, setUi, UNDO, type Ui } from '../ui';
 import { dropHits, searchRun } from './bars';
 import { textUnits } from './flow/layout';
 import { dropMarks } from './flow/marks';
@@ -64,7 +64,7 @@ export async function replaceWord(word: string, to: string) {
   if (flows.size) dropHits();
   void render();
   scheduleSave();
-  say(`${n}か所を置き換えました（⌘Z で元に戻せます）`);
+  say(`${n}か所を置き換えました（${UNDO}元に戻せます）`);
 }
 
 export async function countText() {

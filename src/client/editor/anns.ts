@@ -1,6 +1,6 @@
 import { isText, lineAt, type Ann, type Point, type TextAnn } from '../annotations';
 import { LINE_H } from '../fonts';
-import { getUi, say, setUi } from '../ui';
+import { getUi, say, setUi, UNDO } from '../ui';
 import { commit } from './history';
 import { textLines } from './pdfText';
 import { scheduleSave } from './saving';
@@ -99,7 +99,7 @@ export function clearAnns() {
   item.anns = [];
   S.selAnn = null;
   changed();
-  say('このページの書き込みを消しました（⌘Z / Ctrl+Z で戻せます）');
+  say(`このページの書き込みを消しました（${UNDO}戻せます）`);
 }
 
 // 書き込みだけのファイル

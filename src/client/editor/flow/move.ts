@@ -1,5 +1,5 @@
 import type { DropAt } from '../../flow';
-import { say, setUi } from '../../ui';
+import { say, setUi, UNDO } from '../../ui';
 import { histState, remember } from '../history';
 import type { Flow } from '../model';
 import { drawOverlay, refreshFlow } from '../screen';
@@ -59,7 +59,7 @@ async function moveTo(id: string, at: Spot, show = false) {
   if (now > goal) say(`${name(goal)}にはもう入りきらないので、${name(now)}の頭に置きました`);
   else if (sent) say(`${name(now)}へ移しました。入りきらない分は、次のページへ送りました`);
   else if (parts[now].tight > (old[at.page]?.tight ?? 0) + 0.1) say(`${name(now)}へ移しました。ページに収まるように、間隔を少し詰めています`);
-  else say(`${name(now)}へ移しました（⌘Z / Ctrl+Z で戻せます）`);
+  else say(`${name(now)}へ移しました（${UNDO}戻せます）`);
 }
 
 // 1つ前・1つ後ろへ。ページの端まで来たら、となりのページの端へ移る
